@@ -58,6 +58,41 @@ export interface Me {
   /** 注册时间。老数据可能为 null（/me 之前不返回这个字段） */
   created_at?: number | null;
 }
+export interface SetupStep {
+  key: string;
+  title: string;
+  done: boolean;
+  hint: string;
+}
+export interface SetupContact {
+  email: string;
+  lastAt: number;
+}
+export interface SetupStatus {
+  role: 'admin' | 'user';
+  domains: string[];
+  myAddresses: string[];
+  hasAddress: boolean;
+  providerCount: number;
+  realProviderCount: number;
+  providerKinds: string[];
+  /** 只配了 noop 自测通道 —— 看着「有服务商」，其实一封信都发不出去 */
+  onlySelfTest: boolean;
+  canSend: boolean;
+  sentCount: number;
+  recentContacts: SetupContact[];
+  domainVerified: boolean;
+  deliverability: {
+    needsDomainVerify: boolean;
+    localDomain: boolean;
+    fromDomain: string;
+    hints: string[];
+  };
+  steps: SetupStep[];
+  completed: number;
+  total: number;
+}
+
 export interface PublicConfig {
   appName: string;
   domains: string[];

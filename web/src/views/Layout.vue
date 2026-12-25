@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue';
 import { RouterView, useRoute, useRouter } from 'vue-router';
-import { clearToken, loadConfig, loadMe, logout, store } from '../store';
+import { clearToken, loadConfig, loadMe, loadSetup, logout, store } from '../store';
 
 const route = useRoute();
 const router = useRouter();
@@ -22,6 +22,16 @@ const isAdmin = computed(() => store.me?.role === 'admin');
  * 规则、日志这些都是站点级的运维入口，不该暴露给普通用户。
  * 后端对管理接口另有 adminOnly 中间件，这里只是收窄入口。
  */
+/**
+ * 引导入口只在管理员 + 关键步骤没完成时出现。
+ * 普通用户按约定只看三项导航，但 /setup 路由仍可访问 —— 写信页的
+ * 「现在还发不出信」横幅会把他们带过去。
+ */
+const showSetupNav = computed(() => {
+  const s = store.setup;
+  return !!s && (!s.canSend || !s.hasAddress);
+});
+
 const navs = computed(() => [
   { to: '/', label: '收件箱', icon: 'inbox' },
   { to: '/compose', label: '写信', icon: 'send' },
@@ -32,6 +42,8 @@ const navs = computed(() => [
    */
   ...(isAdmin.value
     ? [
+        // 只在「还发不出信」时出现，配好就自动收起，不占日常导航
+        ...(showSetupNav.value ? [{ to: '/setup', label: '开始使用', icon: 'spark' }] : []),
         { to: '/all', label: '全部收件箱', icon: 'users' },
         { to: '/mail', label: '邮箱', icon: 'at' },
         { to: '/invites', label: '邀请码', icon: 'ticket' },
@@ -44,6 +56,7 @@ const navs = computed(() => [
 onMounted(async () => {
   await loadConfig();
   const me = await loadMe();
+  if (me) await loadSetup();
   // 兜底：token 失效时 /auth/me 会 401，这里把用户踢回登录页，
   // 避免顶着空侧边栏停在半死不活的状态
   if (!me) {
@@ -63,6 +76,7 @@ const paths: Record<string, string> = {
   route: 'M6 19a2 2 0 100-4 2 2 0 000 4zm12-10a2 2 0 100-4 2 2 0 000 4zM8 17h8a4 4 0 000-8h-2',
   list: 'M4 6h16M4 12h16M4 18h10',
   shield: 'M12 3l7 3v6c0 4-3 7-7 9-4-2-7-5-7-9V6l7-3z',
+  spark: 'M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3zM18.5 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7.7-1.8z',
   gear: 'M12 15a3 3 0 100-6 3 3 0 000 6zm8-3a8 8 0 00-.2-1.7l1.7-1.3-1.7-3-2 .8a8 8 0 00-2.9-1.7L14.5 3h-3.4l-.4 2.1a8 8 0 00-2.9 1.7l-2-.8-1.7 3 1.7 1.3A8 8 0 004 12c0 .6.1 1.2.2 1.7l-1.7 1.3 1.7 3 2-.8a8 8 0 002.9 1.7l.4 2.1h3.4l.4-2.1a8 8 0 002.9-1.7l2 .8 1.7-3-1.7-1.3c.1-.5.2-1.1.2-1.7z',
   chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
   sliders: 'M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0M16 4v4M10 10v4M20 16v4',
@@ -102,6 +116,7 @@ const paths: Record<string, string> = {
             <path :d="paths[n.icon]" stroke-linecap="round" />
           </svg>
           <span v-if="!collapsed">{{ n.label }}</span>
+          <span v-if="n.to === '/setup'" class="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-henna-500"></span>
         </RouterLink>
       </nav>
 

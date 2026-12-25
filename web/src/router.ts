@@ -29,6 +29,8 @@ const routes = [
       { path: 'all', name: 'all-inbox', component: () => import('./views/AllInbox.vue'), meta: { admin: true } },
       { path: 'compose', name: 'compose', component: () => import('./views/Compose.vue') },
       { path: 'settings', name: 'settings', component: () => import('./views/Settings.vue') },
+      /* 大白话版首次运行引导：登录后所有人可见，未登录走不到这里 */
+      { path: 'setup', name: 'setup', component: () => import('./views/Setup.vue') },
 
       /*
        * 管理向页面已合并：

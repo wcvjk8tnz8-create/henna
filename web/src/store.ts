@@ -1,16 +1,18 @@
 import { reactive, watch } from 'vue';
-import { api, clearToken as clearTokenRaw, type Me, type PublicConfig } from './api';
+import { api, clearToken as clearTokenRaw, type Me, type PublicConfig, type SetupStatus } from './api';
 import { applyTheme, themeFromSettings } from './lib/theme';
 
 interface State {
   me: Me | null;
   config: PublicConfig | null;
+  setup: SetupStatus | null;
   toast: { text: string; kind: 'ok' | 'err' } | null;
 }
 
 export const store = reactive<State>({
   me: null,
   config: null,
+  setup: null,
   toast: null,
 });
 
@@ -35,6 +37,16 @@ export async function loadConfig(): Promise<void> {
       settings: {},
     };
   }
+}
+
+/** 快速上手状态：侧边栏红点、写信页引导条、引导页共用，避免各处重复请求 */
+export async function loadSetup(): Promise<SetupStatus | null> {
+  try {
+    store.setup = await api.get<SetupStatus>('/setup/status');
+  } catch {
+    store.setup = null;
+  }
+  return store.setup;
 }
 
 /**
@@ -85,6 +97,7 @@ export async function loadMe(): Promise<Me | null> {
 export function logout(): void {
   clearToken();
   store.me = null;
+  store.setup = null;
   location.href = '/login';
 }
 

@@ -29,6 +29,33 @@
 
 ---
 
+## ⚡ 先看这个：部署完怎么才能真的收发信
+
+> 群里最常出现的一句是「搭好了，能收邮件，发不了邮件」。
+> 这不是坏了，**是还差一步**：Henna Mail 负责收信、管地址、管账号，
+> 但**信是借 Resend / Brevo 这类发信商送出去的**，得先接一个。
+
+用大白话走一遍，四步：
+
+| 步骤 | 做什么 | 在哪做 |
+|---|---|---|
+| 1 | 部署上线（这时已经能收信了） | GitHub Actions 或 `scripts/deploy.sh` |
+| 2 | 有一个自己的邮箱地址 | 「邮箱 → 邮箱地址」，`admin@域名` 通常已自动建好 |
+| 3 | **接发信服务商**：注册 → 建 API Key → 回来添加 | 「站点管理 → 发信服务商」，或直接打开 `/setup` |
+| 4 | 到发信商后台验证发件域名（SPF / DKIM / DMARC） | Resend / Brevo 的 Domains 页面 |
+| 5 | 给自己发一封测试信 | `/setup` 第 4 步，或写信页 |
+
+站点里有个 **「开始使用」引导页**（`/setup`），四步带打勾，还差什么会直接写出来；
+没配好时侧边栏和写信页都会弹提示，配好后引导入口自动收起。
+
+两个容易踩的坑：
+
+- **只配了「自测通道（noop）」**：日志里看着「发送成功」，其实一封信都没出网。加一个真实服务商即可。
+- **不知道发给谁**：写信页的「收件人」填对方完整邮箱就行（`friend@gmail.com`），
+  下方还有从发信日志自动提取的「最近联系过」可点选。第一次先发给自己另一个邮箱试。
+
+---
+
 ## 已验证清单
 
 | 项 | 结果 |
@@ -515,6 +542,9 @@ cd web    && npm i && npm run dev        # http://localhost:5173 (代理 /api �
 | `17-spam-box` / `18-ai-settings` | 垃圾箱、Workers AI 侦测设置 |
 | `23-inbound-config` / `24-inbound-log` | 收信通道设置、入站日志 |
 | `25-brevo-setup` | Brevo Inbound Parsing 一键创建 webhook |
+| `26-setup-guide` | 开始使用引导页（四步带打勾） |
+| `27-compose-guide` | 写信页：发不出信时的引导横幅 + 最近联系人 |
+| `28-providers-guide` | 服务商空态：注册 / 拿 Key / 验证域名入口 |
 | `20-landing-hero` / `21-landing-why` / `22-landing-cta` | 落地页（首屏 / 為什麼寫 / CTA） |
 
 预览图由 `tools/shot-mock.mjs` 用 mock 数据渲染，**非线上实例**。
@@ -539,6 +569,53 @@ cd worker
 npx esbuild src/test/smoke.ts --bundle --format=esm --platform=node --target=node20 --outfile=/tmp/smoke.mjs
 node /tmp/smoke.mjs     # 12 passed, 0 failed
 ```
+
+## 十、常见问题（来自真实反馈）
+
+### 能收信，但发不了邮件
+
+九成是没接发信服务商。到 **站点管理 → 发信服务商** 加一个 Resend 或 Brevo：
+
+1. 注册后在后台建一个 API Key（Resend：`API Keys`；Brevo：`SMTP & API → API Keys`）
+2. 回站点点「添加服务商」，类型选对应的一家，把 Key 粘进去保存
+3. 如果之前只加了「自测通道」，把它停用或删掉 —— 它不会真的投递
+
+另外确认自己有邮箱地址（写信页「发件地址」下拉不是空的），且发件地址属于本人：
+系统不允许用别人的地址发信，管理员也一样。`/setup` 会把这几项逐条打勾。
+
+### 发出去的信都进垃圾箱
+
+这跟 Henna Mail 无关，信誉分记在发信商那边。按顺序查：
+
+1. **在发信商后台验证发件域名**，把它给的 `SPF` / `DKIM` / `DMARC` 三条 DNS 记录加好，等生效
+2. 发件人用你验证过的域名，别用 `workers.dev`、QQ、Gmail 这类不属于自己的地址
+3. 第一封发给自己看落点；正文别一上来堆链接、全大写、「免费中奖」这类词
+4. 还是收不到，去 Resend / Brevo 的**投递日志**看拒收原因，那里最准
+
+发信服务商页和 `/setup` 里都放了同样的说明卡片。
+
+### 「不能将绑定添加到只有静态资产的 Worker」
+
+这是 **Cloudflare Dashboard 的提示**，不是本项目报错。它出现在你到控制台里，
+给一个**只上传了静态文件、没有 Worker 脚本**的项目手动加 D1 / KV / Email Routing 绑定时。
+
+Henna Mail 的 `wrangler-action.toml` 里同时有：
+
+```toml
+main = "src/index.ts"     # 真有 Worker 脚本
+[assets]
+directory = "./dist"      # 前端静态资源
+```
+
+所以它是「带脚本的 Workers 项目」，不是纯静态 Worker。而且 **D1 / KV / R2 / AI 绑定都由部署脚本写入配置，
+不需要也不应该去面板手动加**。真在别的项目遇到这句，给那个 Worker 补一个 `main` 脚本重新部署即可。
+
+### 感觉没 Cloud Mail 通俗
+
+补了 `/setup` 引导页：四步大白话、每步带状态、Resend / Brevo 的注册与拿 Key 链接直接给、
+能一键发测试信；写信页顶部也会在「发不出信」时把原因和入口说清楚，不再让人对着空表单猜。
+
+---
 
 ## License
 

@@ -4,6 +4,7 @@ import { bindErrorHandler } from './lib/http';
 import { exec } from './db/query';
 import { handleIncoming } from './email/receive';
 import inbound, { pollInbound } from './routes/inbound';
+import setup from './routes/setup';
 
 import system, { initHandler } from './routes/system';
 import auth from './routes/auth';
@@ -28,6 +29,7 @@ app.route('/api/rule', rule);
 app.route('/api/admin', admin);
 app.route('/api/oauth', oauth);
 app.route('/api/inbound', inbound);
+app.route('/api/setup', setup);
 
 // 初始化短路径：部署脚本用 /api/init/<JWT_SECRET>
 app.get('/api/init/:secret', initHandler);

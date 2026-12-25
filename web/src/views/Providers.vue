@@ -102,9 +102,27 @@ onMounted(load);
           调度策略：<b class="text-henna-600">{{ store.config?.strategy === 'round_robin' ? '轮询平摊' : '优先级 + 自动故障转移' }}</b>
           · 失败会自动切换到下一个可用通道
         </p>
+        <p class="mt-1 text-xs text-ink-500">
+          第一次用？<RouterLink to="/setup" class="text-henna-600 underline">看 3 分钟引导</RouterLink>，
+          从注册到发出第一封一步一步来。
+        </p>
       </div>
       <button v-if="isAdmin" class="btn-primary" @click="showAdd = true">添加服务商</button>
     </div>
+
+    <!-- 「为什么进垃圾箱」：TG 反馈里第二条，答案其实在发信商后台 -->
+    <details class="card mb-4 p-4">
+      <summary class="cursor-pointer text-sm font-semibold text-ink-900">为什么发出去的信都进垃圾箱？</summary>
+      <div class="mt-3 space-y-2 text-xs leading-relaxed text-ink-600">
+        <p>1. 到发信商后台<b>验证你的发件域名</b>，把它给的 SPF / DKIM / DMARC 三条 DNS 记录加好，等生效再发。</p>
+        <p>2. 发件人必须用你验证过的域名，别用 <code>workers.dev</code>、QQ 邮箱、Gmail 这类不属于自己的地址。</p>
+        <p>3. 第一封先发给自己看落点；内容别一上来就堆链接、全大写、「免费中奖」这类词。</p>
+        <p>4. 还是收不到，去 Resend / Brevo 的投递日志看拒收原因，比在这里猜准得多。</p>
+        <p class="border-t border-sand-200 pt-2 text-[11px] text-ink-500">
+          这一条和 Henna Mail 本身无关：信是发信商送出去的，信誉分也记在它那边。
+        </p>
+      </div>
+    </details>
 
     <div class="card mb-4 p-4">
       <label class="label">发送连通性测试的目标邮箱</label>
@@ -138,8 +156,37 @@ onMounted(load);
           <button class="btn-danger !px-2.5 !py-1 text-xs" @click="remove(p)">删除</button>
         </div>
       </div>
-      <div v-if="!items.length" class="card p-8 text-center text-sm text-ink-500 md:col-span-2">
-        还没有配置发信服务商，添加后即可发信
+      <div v-if="!items.length" class="card p-6 md:col-span-2">
+        <div class="text-sm font-semibold text-ink-900">还没有发信服务商 —— 现在一封信也发不出去</div>
+        <p class="mt-1 text-xs leading-relaxed text-ink-500">
+          Henna Mail 负责收信和管地址，<b>投递要靠 Resend / Brevo 这类发信商</b>。
+          注册一个 → 拿 API Key → 回来点「添加服务商」粘进去，就能发了。
+        </p>
+        <div class="mt-4 grid gap-3 md:grid-cols-2">
+          <div class="rounded-xl border border-sand-200 p-3">
+            <div class="text-sm font-semibold text-ink-900">Resend <span class="text-[11px] font-normal text-ink-500">（最省事）</span></div>
+            <p class="mt-1 text-[11px] text-ink-500">注册 → API Keys 创建一个 Key → Domains 验证域名</p>
+            <div class="mt-2 flex flex-wrap gap-x-3 text-[11px]">
+              <a href="https://resend.com/signup" target="_blank" rel="noopener" class="text-henna-600 hover:underline">注册 ↗</a>
+              <a href="https://resend.com/api-keys" target="_blank" rel="noopener" class="text-henna-600 hover:underline">拿 API Key ↗</a>
+              <a href="https://resend.com/domains" target="_blank" rel="noopener" class="text-henna-600 hover:underline">验证域名 ↗</a>
+            </div>
+          </div>
+          <div class="rounded-xl border border-sand-200 p-3">
+            <div class="text-sm font-semibold text-ink-900">Brevo <span class="text-[11px] font-normal text-ink-500">（还能顺带收信）</span></div>
+            <p class="mt-1 text-[11px] text-ink-500">注册 → 「SMTP &amp; API」里建 Key → Senders 验证域名</p>
+            <div class="mt-2 flex flex-wrap gap-x-3 text-[11px]">
+              <a href="https://www.brevo.com/" target="_blank" rel="noopener" class="text-henna-600 hover:underline">注册 ↗</a>
+              <a href="https://app.brevo.com/settings/keys/api" target="_blank" rel="noopener" class="text-henna-600 hover:underline">拿 API Key ↗</a>
+              <a href="https://app.brevo.com/senders" target="_blank" rel="noopener" class="text-henna-600 hover:underline">验证域名 ↗</a>
+            </div>
+          </div>
+        </div>
+        <div class="mt-4 flex flex-wrap items-center gap-2">
+          <button v-if="isAdmin" class="btn-primary !py-1.5 text-xs" @click="showAdd = true">添加服务商</button>
+          <RouterLink to="/setup" class="btn-ghost !py-1.5 text-xs">看图文引导</RouterLink>
+          <span class="text-[11px] text-ink-500">只想先试试界面？类型选「自测通道」，但它不会真的发信。</span>
+        </div>
       </div>
     </div>
 

@@ -134,6 +134,8 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   inbound_brevo_api_key: '',
   // Brevo Inbound Parsing 的接收子域（如 reply.yourdomain.com）
   inbound_brevo_domain: '',
+  // 快速上手：管理员确认「已在发信商后台验证发件域名」
+  setup_domain_verified: 'false',
   // 定时从 Resend 拉取已接收邮件（webhook 挂掉时的兜底）
   inbound_poll_enabled: 'false',
 };
