@@ -183,6 +183,9 @@ const event = {
     email_id: '56761188-7520-42d8',
     from: 'Acme <sender@acme.com>',
     to: ['box@r0.us.ci'],
+    received_for: ['box@r0.us.ci'],
+    cc: [],
+    bcc: [],
     subject: 'Sending this example',
     message_id: '<resend-1@acme>',
     attachments: [],
@@ -191,7 +194,9 @@ const event = {
 const rsNoKey = await parseInbound('resend', jsonReq(event), { ...ctx, resendApiKey: '' });
 check('无 API Key 仍入库（只元数据）', rsNoKey.length === 1);
 check('eventId = email_id', rsNoKey[0]?.eventId === '56761188-7520-42d8');
-check('无 Key 时给出明确提示', (rsNoKey[0]?.text ?? '').includes('未配置 Resend API Key'));
+check('无 Key 时把提示写进 warning 而非正文', (rsNoKey[0]?.warning ?? '').includes('未配置 Resend API Key'));
+check('无 Key 不污染正文', !(rsNoKey[0]?.text ?? '').includes('未配置'));
+check('received_for 也进归属候选', rsNoKey[0]?.matchCandidates?.includes('box@r0.us.ci') === true);
 
 // 模拟 Resend 回拉
 const originalFetch = globalThis.fetch;
@@ -217,7 +222,7 @@ globalThis.fetch = originalFetch;
 check('有 Key → 调用 Receiving API', called.some((u) => u.includes('/emails/receiving/56761188')));
 check('回拉到正文', rsWithKey[0]?.text === 'full text' && rsWithKey[0]?.html === '<p>full html</p>');
 check('回拉到附件 API 也调了', called.some((u) => u.includes('/attachments')));
-check('从 headers 补 Message-ID', rsWithKey[0]?.messageId === '<resend-1@acme>');
+check('从 headers 对象/数组补 Message-ID（去掉尖括号）', rsWithKey[0]?.messageId === 'resend-1@acme');
 
 console.log('');
 console.log('Brevo Inbound Parsing：');

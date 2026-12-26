@@ -104,6 +104,40 @@ async function brevoKeyFromProvider(env: Env): Promise<string> {
   return '';
 }
 
+/**
+ * webhook 入口层的日志。
+ *
+ * 之前密钥不匹配、解析不出邮件、事件类型不对都直接 return，
+ * inbound_log 里一片空白 —— 用户只能看到「订阅了 email.received 却看不到信」，
+ * 完全不知道卡在哪一步。现在这些「没进门」的情况也留痕。
+ */
+async function logWebhook(
+  env: Env,
+  source: string,
+  status: string,
+  reason: string,
+  extra: { from?: string; to?: string; subject?: string; eventId?: string } = {},
+): Promise<void> {
+  try {
+    await exec(
+      env.DB,
+      'INSERT INTO inbound_log (source, event_id, from_addr, to_addr, subject, owner_id, message_id, status, reason, created_at) VALUES (?,?,?,?,?,?,?,?,?,?)',
+      source,
+      extra.eventId ?? '',
+      extra.from ?? '',
+      extra.to ?? '',
+      extra.subject ?? '',
+      null,
+      null,
+      status,
+      reason.slice(0, 480),
+      Date.now(),
+    );
+  } catch {
+    /* 日志表不存在（老库还没初始化）时不影响收信 */
+  }
+}
+
 /* ── 公开 webhook ─────────────────────────────────────────────
  *
  * 各家配置界面都允许在 URL 里带 query，所以统一用 ?key=xxx。
@@ -122,9 +156,12 @@ async function webhookHandler(c: Context<Ctx>) {
   const settings = await getAllSettings(c.env.DB);
   const given = providedKey(c);
   if (!safeEqual(given, expectedKey(c.env, settings))) {
+    await logWebhook(c.env, source, 'auth', '密钥不匹配：URL 里的 ?key= 与收信通道页面显示的密钥不一致');
     return c.json({ ok: false, error: '密钥不匹配' }, 401);
   }
 
+  // body 只能读一次，先 clone 一份留着：解析失败时用它记日志说明原因
+  const rawForPeek = c.req.raw.clone();
   const mails = await parseInbound(source, c.req.raw, {
     env: c.env,
     settings,
@@ -133,7 +170,18 @@ async function webhookHandler(c: Context<Ctx>) {
   });
 
   if (!mails.length) {
-    return c.json({ ok: true, received: 0, note: '未解析出邮件（可能是服务商的验证请求）' });
+    // 可能是别的事件类型、探测请求，或 payload 结构不认识。留痕以便排查。
+    let hint = '未解析出邮件';
+    try {
+      const peek = (await rawForPeek.json().catch(() => ({}))) as Record<string, unknown>;
+      const t = typeof peek.type === 'string' ? peek.type : '';
+      if (t) hint = `未解析出邮件（事件类型 ${t}，本端点只处理 email.received）`;
+      else hint = '未解析出邮件（可能是服务商的验证请求或无法识别的 payload）';
+    } catch {
+      /* 读不到 body 就用默认提示 */
+    }
+    await logWebhook(c.env, source, 'ignored', hint);
+    return c.json({ ok: true, received: 0, note: hint });
   }
 
   const results: { status: string; reason?: string; messageId?: number }[] = [];
@@ -165,9 +213,9 @@ inbound.get('/config', authRequired as never, adminOnly as never, async (c) => {
     {
       key: 'resend',
       label: 'Resend',
-      mx: '在 Resend → Receiving 添加域名并按提示设置 MX',
+      mx: '在 Resend → Receiving 添加域名并按提示设置 MX；若是别的邮箱转发过来的，原收件地址要登记到「邮箱 → 邮箱地址」',
       where: 'Webhooks 新增 endpoint，订阅 email.received 事件',
-      note: 'webhook 只给元数据，系统会自动回拉正文与附件（需 Resend API Key）',
+      note: 'webhook 只给元数据，系统会自动回拉正文与附件（需 Resend API Key）。转发场景会额外读 received_for / cc 来认领收件人；把原收件地址登记到「邮箱地址」即可',
       url: `${origin}/api/inbound/resend?key=${encodeURIComponent(secret)}`,
     },
     {

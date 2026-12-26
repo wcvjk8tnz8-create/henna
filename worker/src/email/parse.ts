@@ -51,18 +51,36 @@ function str(v: unknown): string {
   return '';
 }
 
-/** 从 Mailgun 的 message-headers 数组里找某个头 */
+/**
+ * 从各家返回的 headers 里找某个头。
+ * Mailgun 是 [[name, value]] 数组 / [{Name, Value}]；
+ * Resend Receiving API 返回的是普通对象 { "Message-ID": "...", from: "..." }。
+ * 三种形态都要吃，否则 Resend 回拉后 Message-ID 永远取不到。
+ */
 function headerFrom(headers: unknown, name: string): string {
-  if (!Array.isArray(headers)) return '';
   const target = name.toLowerCase();
-  for (const h of headers) {
-    if (Array.isArray(h) && h.length >= 2 && str(h[0]).toLowerCase() === target) return str(h[1]);
-    if (h && typeof h === 'object') {
-      const o = h as Record<string, unknown>;
-      if (str(o.Name ?? o.name ?? o.key).toLowerCase() === target) return str(o.Value ?? o.value);
+  if (Array.isArray(headers)) {
+    for (const h of headers) {
+      if (Array.isArray(h) && h.length >= 2 && str(h[0]).toLowerCase() === target) return str(h[1]);
+      if (h && typeof h === 'object') {
+        const o = h as Record<string, unknown>;
+        if (str(o.Name ?? o.name ?? o.key).toLowerCase() === target) return str(o.Value ?? o.value);
+      }
+    }
+    return '';
+  }
+  if (headers && typeof headers === 'object') {
+    const o = headers as Record<string, unknown>;
+    for (const [k, v] of Object.entries(o)) {
+      if (k.toLowerCase() === target) return str(v);
     }
   }
   return '';
+}
+
+/** RFC Message-ID 统一去掉尖括号，避免 webhook 与回拉结果口径不一致导致去重失效 */
+function normMessageId(v: string): string {
+  return v.trim().replace(/^<|>$/g, '');
 }
 
 /** 原始 RFC 5322 MIME → InboundMail */
@@ -132,31 +150,71 @@ async function readFields(req: Request): Promise<{ fields: Record<string, unknow
   return { fields, files };
 }
 
+/**
+ * 从回拉到的 headers 里补出「原收件人」。
+ *
+ * Resend 的 list / retrieve API 不像 webhook 那样给 received_for，
+ * 转发场景只靠 list.to 会拿到 Resend 入站地址，归属匹配照样失败。
+ * 官方 received_for 本来就是从 Received 头的 for 子句取的，这里自己兜一遍。
+ */
+function recipientHintsFromHeaders(headers: unknown): string[] {
+  const out: string[] = [];
+  for (const name of ['delivered-to', 'x-original-to', 'x-forwarded-to', 'envelope-to', 'to']) {
+    const v = headerFrom(headers, name);
+    if (v) out.push(...toRecipients(v));
+  }
+  const received = headerFrom(headers, 'received');
+  if (received) {
+    for (const m of received.matchAll(/for\s*<([^>]+)>|for\s+([^\s;,]+@[^\s;,]+)/gi)) {
+      const a = extractEmail(m[1] ?? m[2] ?? '');
+      if (a) out.push(a);
+    }
+  }
+  return toRecipients(out);
+}
+
 /* ── Resend ──────────────────────────────────────────────────
  * webhook 只有元数据，正文和附件要分别调 API 拉。
- * 没配 API Key 时仍会入库（只存元数据），并在设置页提示。 */
+ *
+ * ⚠ 关键（官方文档 email.received）：
+ *   data.to             = Resend 分配给你的**入站地址**（如 delivered@resend.dev）
+ *   data.received_for   = 邮件原本发给谁，取自 Received 头的 for 子句
+ * 转发场景里 to 永远不是用户在系统里登记的邮箱地址。之前只拿 to 做归属匹配，
+ * 结果每封信都被判「收件地址无人认领」丢弃 —— 表现就是「订阅了 email.received
+ * 却一封都看不到，只有 resend 通道有问题」。现在两者都进候选集。
+ */
 async function parseResend(req: Request, ctx: ParseContext): Promise<InboundMail[]> {
   const body = await readJson(req);
+  const eventType = str(body.type);
+  // 一个 endpoint 常同时订阅 sent / delivered / bounced 等事件，它们也带 email_id。
+  // 不区分的话会把发信回执当成收到的邮件入库。
+  if (eventType && eventType !== 'email.received') return [];
   // 兼容直接 POST data 对象和包在事件里的两种写法
   const data = (body.data && typeof body.data === 'object' ? body.data : body) as Record<string, unknown>;
   const emailId = str(data.email_id ?? data.id);
   if (!emailId) return [];
 
+  // to / received_for / cc / bcc 都可能是数组或逗号串，统一并成一个候选集。
+  // cc、bcc 也纳入归属匹配：转发时原收件人常常落在 cc 里。
+  const recipientCandidates = (...vals: unknown[]) => toRecipients(...vals);
   const base: InboundMail = {
     from: extractEmail(str(data.from)),
     fromName: extractName(str(data.from)),
-    to: toRecipients(data.to),
+    to: recipientCandidates(data.to, data.received_for),
+    matchCandidates: recipientCandidates(data.to, data.received_for, data.cc, data.bcc),
     subject: str(data.subject) || '(无主题)',
     text: '',
     html: '',
-    messageId: str(data.message_id) || undefined,
+    messageId: normMessageId(str(data.message_id)) || undefined,
     eventId: emailId,
     source: 'resend',
   };
+  const warnings: string[] = [];
 
   const key = ctx.settings.inbound_resend_api_key || ctx.resendApiKey || '';
   if (!key) {
-    base.text = '(未配置 Resend API Key，仅保存元数据；到「收信通道」填写后回拉正文)';
+    warnings.push('未配置 Resend API Key，只保存元数据；到「收信通道」填写后可用「立即拉取」补回正文');
+    base.warning = warnings.join(' · ');
     return [base];
   }
 
@@ -169,14 +227,29 @@ async function parseResend(req: Request, ctx: ParseContext): Promise<InboundMail
       const e = (await r.json()) as Record<string, unknown>;
       base.from = extractEmail(str(e.from)) || base.from;
       base.fromName = extractName(str(e.from)) || base.fromName;
-      base.to = toRecipients(e.to, base.to);
+      // 回拉结果为准，但也保留 webhook 的候选（两边可能互补）
+      base.to = recipientCandidates(e.to, e.received_for, base.to);
+      base.matchCandidates = recipientCandidates(
+        e.to, e.received_for, e.cc, e.bcc, base.matchCandidates,
+      );
       base.subject = str(e.subject) || base.subject;
       base.text = str(e.text);
       base.html = str(e.html);
-      base.messageId = str(headerFrom(e.headers, 'Message-ID')) || base.messageId;
+      base.messageId = normMessageId(headerFrom(e.headers, 'Message-ID')) || base.messageId;
+      const hdrFrom = headerFrom(e.headers, 'from') || headerFrom(e.headers, 'From');
+      if (hdrFrom) {
+        base.from = extractEmail(hdrFrom) || base.from;
+        base.fromName = extractName(hdrFrom) || base.fromName;
+      }
+      // 只进匹配候选，不写进 to_addr 污染界面
+      const hints = recipientHintsFromHeaders(e.headers);
+      if (hints.length) base.matchCandidates = recipientCandidates(base.matchCandidates, hints);
+      if (!base.text && !base.html) warnings.push('回拉成功但 Resend 未返回正文');
+    } else {
+      warnings.push(`正文回拉 HTTP ${r.status}`);
     }
-  } catch {
-    /* 回拉失败仍保留元数据 */
+  } catch (e) {
+    warnings.push(`正文回拉失败：${String(e).slice(0, 80)}`);
   }
 
   // 附件：list → download_url（1 小时有效）
@@ -204,11 +277,14 @@ async function parseResend(req: Request, ctx: ParseContext): Promise<InboundMail
         }
       }
       if (atts.length) base.attachments = atts;
+    } else {
+      warnings.push(`附件列表 HTTP ${r.status}`);
     }
   } catch {
-    /* 附件失败不影响正文 */
+    warnings.push('附件回拉失败（不影响正文）');
   }
 
+  if (warnings.length) base.warning = warnings.join(' · ');
   return [base];
 }
 

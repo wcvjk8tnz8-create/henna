@@ -30,6 +30,8 @@ const statusLabel: Record<string, string> = {
   dropped: '已丢弃',
   duplicate: '重复',
   rejected: '垃圾拦截',
+  auth: '密钥拒绝',
+  ignored: '已忽略',
   error: '出错',
 };
 
@@ -328,7 +330,9 @@ onMounted(load);
               <td><span class="chip-plain">{{ l.source }}</span></td>
               <td class="text-xs">
                 <div class="truncate text-ink-700">{{ l.from_addr || '—' }} → {{ l.to_addr || '—' }}</div>
-                <div class="truncate text-ink-500">{{ l.subject || '(无主题)' }}<span v-if="l.reason"> · {{ l.reason }}</span></div>
+                <div class="truncate text-ink-500" :title="l.reason || undefined">
+                  {{ l.subject || '(无主题)' }}<span v-if="l.reason"> · {{ l.reason }}</span>
+                </div>
               </td>
               <td>
                 <span class="chip" :class="l.status === 'ok' ? 'chip-ok' : l.status === 'duplicate' ? 'chip-plain' : 'chip-err'">

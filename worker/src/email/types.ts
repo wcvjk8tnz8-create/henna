@@ -15,8 +15,14 @@ export interface InboundAttachment {
 export interface InboundMail {
   from: string;
   fromName?: string;
-  /** 所有收件人（含原样与 +tag 变体），归属匹配会逐个试 */
+  /** 真实收件人，用于入库的 to_addr 与界面展示 */
   to: string[];
+  /**
+   * 额外的归属匹配候选（如 cc / bcc / Resend 的 received_for）。
+   * 只参与「这封信属于谁」的判定，不写进 to_addr 污染界面。
+   * 为空时归属匹配回落到 to。
+   */
+  matchCandidates?: string[];
   subject: string;
   text?: string;
   html?: string;

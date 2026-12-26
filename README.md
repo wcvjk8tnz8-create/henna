@@ -63,7 +63,7 @@
 | Worker TypeScript 类型检查（`tsc --noEmit`） | 通过，0 error |
 | Worker 打包（esbuild bundle） | 通过，235 KB |
 | 前端生产构建（Vite + Tailwind v4） | 通过，CSS 28 KB / JS 97 KB |
-| 冒烟测试（12 项）+ 域名解析回归（11 项）+ 管理员保护（16 项） | 39 passed, 0 failed |
+| 全套测试（含 Resend webhook 36 项、收信通道 63+30 项、邮件列表 20 项） | 281 passed, 0 failed |
 | 界面预览截图 | 10 张（含移动端），UI 区 0 个蓝紫像素 |
 
 冒烟测试覆盖：口令哈希与校验、JWT 签发/验签/过期拒绝、服务商优先级调度、故障自动转移、指定通道（pinned）、全部失败与无通道的兜底报错。
@@ -571,6 +571,10 @@ curl -X POST https://<domain>/api/send \
 cd worker
 npx esbuild src/test/smoke.ts --bundle --format=esm --platform=node --target=node20 --outfile=/tmp/smoke.mjs
 node /tmp/smoke.mjs     # 12 passed, 0 failed
+
+# Resend webhook 回归（用官方文档的原始 payload 跑完整路由）
+npx esbuild src/test/inbound-resend.ts --bundle --format=esm --platform=node --target=node20 --outfile=/tmp/ir.mjs
+node /tmp/ir.mjs        # 36 passed, 0 failed
 ```
 
 ## 九·五、界面风格
@@ -592,6 +596,48 @@ node /tmp/smoke.mjs     # 12 passed, 0 failed
 ---
 
 ## 十、常见问题（来自真实反馈）
+
+### 订阅了 Resend 的 `email.received`，邮件还是看不到
+
+这是个真 bug，已修。官方 payload 里 `to` 和 `received_for` 不是一回事：
+
+```json
+{
+  "type": "email.received",
+  "data": {
+    "email_id": "56761188-...",
+    "from": "onboarding@resend.dev",
+    "to": ["delivered@resend.dev"],
+    "received_for": ["forwarded@example.com"],
+    "message_id": "<111-222-333@email.example.com>",
+    "subject": "Sending this example"
+  }
+}
+```
+
+- `data.to` = **Resend 分配给你的入站地址**
+- `data.received_for` = **邮件原本发给谁**，取自 `Received` 头的 `for` 子句
+
+旧版只拿 `data.to` 做归属匹配，于是转发过来的每封信都被判
+「收件地址无人认领」丢弃 —— 表现就是订阅了事件却一封都看不到，且**只有 Resend 通道有问题**
+（Postmark / Brevo 的 webhook 直接给完整收件人，不受影响）。
+
+现在的匹配候选：`to` + `received_for` + `cc` + `bcc`，外加回拉正文时从
+`Delivered-To` / `X-Original-To` / `Received: ... for <...>` 头里兜出来的原收件人。
+候选只用于「这封信属于谁」，不污染界面上的收件人字段。
+`/pull` 主动拉取与 cron 走的是同一个解析器，所以也一并修好。
+
+**把之前丢的信找回来**：到 **站点管理 → 收信通道 → 立即拉取**。
+Resend 会把收到的邮件存着，即使 webhook 当时没入库也能补回来；
+去重靠 `email_id`，不会重复。
+
+**排查顺序**：入站日志现在会记下每一种「没进门」的情况 ——
+`密钥拒绝`、`已忽略`（别的事件类型 / 探测请求）、`已丢弃`（并附上**尝试过的候选地址**）、
+`已入库`（附回拉失败 / 未配 Key 的降级原因）。
+一个 endpoint 同时订阅 `email.sent` / `email.delivered` 等事件也不会被误当成来信入库。
+
+另外顺手修了两处：Resend 的 `headers` 是对象而不是数组（之前 `Message-ID` 永远取不到）；
+`message_id` 带尖括号时会与回拉结果口径不一致（现在统一去掉尖括号）。
 
 ### 能收信，但发不了邮件
 

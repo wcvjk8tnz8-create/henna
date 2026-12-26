@@ -60,6 +60,9 @@ export async function ingestInbound(
 ): Promise<{ status: 'ok' | 'dropped' | 'duplicate'; messageId?: number; reason?: string }> {
   const recipients = toRecipients(mail.to);
   if (!recipients.length) return { status: 'dropped', reason: '无收件人' };
+  // 归属匹配可以比展示用的 to 更宽（cc / bcc / received_for），
+  // 但候选里的 +tag 变体照样要试，所以两者都过一遍 toRecipients 归一化。
+  const matchCandidates = toRecipients(mail.matchCandidates ?? [], recipients);
 
   /* 去重：Postmark 最多重试 10 次、SendGrid 重试 3 天，必须幂等。
    * 优先用服务商事件 id，其次用 Message-ID。 */
@@ -86,7 +89,7 @@ export async function ingestInbound(
    * 不去掉的话 support+ticket-1@domain 会找不到主人。 */
   let ownerId: number | null = null;
   let addressId: number | null = null;
-  for (const to of recipients) {
+  for (const to of matchCandidates) {
     // 原样 → 去 +tag，去重后逐个试
     const candidates = [...new Set([to, stripPlusTag(to)])];
     for (const candidate of candidates) {
@@ -104,10 +107,14 @@ export async function ingestInbound(
     }
     if (ownerId) break;
   }
-  // 无人认领的邮件直接丢弃（避免垃圾堆积）
+  // 无人认领的邮件直接丢弃（避免垃圾堆积）。
+  // 把尝试过的候选地址写进日志：排查「订阅了 webhook 却看不到信」时，
+  // 一眼就能看出系统拿哪个地址去匹配了、该去登记哪一个。
   if (!ownerId) {
-    await logInbound(env, mail, null, 'dropped', withWarning('收件地址无人认领', mail.warning));
-    return { status: 'dropped', reason: '收件地址无人认领' };
+    const tried = matchCandidates.slice(0, 5).join(', ') || '(无收件人)';
+    const reason = `收件地址无人认领（尝试过：${tried}）`;
+    await logInbound(env, mail, null, 'dropped', withWarning(reason, mail.warning));
+    return { status: 'dropped', reason };
   }
 
   const fromAddr = extractEmail(mail.from) || mail.from;
