@@ -141,7 +141,8 @@ function oauthLogin(key: string) {
 </script>
 
 <template>
-  <div class="relative flex min-h-full bg-white">
+  <!-- login-shell：登录页固定浅色语义，Cloud Shader 天空与配色完全不动 -->
+  <div class="login-shell relative flex min-h-full bg-[var(--ui-panel)]">
     <!-- 左：背景（内置晴空 / 自定义图片 / 每日一图） -->
     <div class="pointer-events-none fixed inset-0">
       <CloudShader
@@ -175,6 +176,10 @@ function oauthLogin(key: string) {
           <img src="/logo-512.png" alt="Henna Mail" class="h-10 w-auto md:h-12" />
         </div>
 
+        <div class="mb-2 flex items-center gap-2">
+          <span class="status-dot"></span>
+          <span class="eyebrow">secure access · edge mail</span>
+        </div>
         <h1 class="text-xl font-semibold tracking-tight text-ink-900 md:text-2xl">
           {{ mode === 'login' ? '欢迎回来' : '创建账号' }}
         </h1>
@@ -183,7 +188,7 @@ function oauthLogin(key: string) {
         <div class="mt-6 flex gap-1 rounded-lg bg-sand-100 p-1">
           <button
             class="flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition"
-            :class="mode === 'login' ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500'"
+            :class="mode === 'login' ? 'bg-[var(--ui-panel)] text-ink-900 shadow-sm' : 'text-ink-500'"
             @click="switchMode('login')"
           >
             登录
@@ -191,7 +196,7 @@ function oauthLogin(key: string) {
           <button
             v-if="store.config?.allowRegister !== false"
             class="flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition"
-            :class="mode === 'register' ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500'"
+            :class="mode === 'register' ? 'bg-[var(--ui-panel)] text-ink-900 shadow-sm' : 'text-ink-500'"
             @click="switchMode('register')"
           >
             注册
@@ -272,7 +277,7 @@ function oauthLogin(key: string) {
           </a>
         </p>
 
-        <p class="mt-4 text-center text-[11px] text-ink-400">
+        <p class="mt-4 text-center text-[11px] text-ink-500">
           Workers · D1 · KV · R2 · 多服务商发信
         </p>
       </div>

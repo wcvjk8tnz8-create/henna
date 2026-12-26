@@ -16,20 +16,26 @@ export interface ThemeSpec {
   radius: number;
 }
 
+/**
+ * 默认主题 = 「深空青」科技外观。
+ * 深色底 + 青绿主色 + 细网格/发光边，不用蓝紫渐变。
+ */
 export const DEFAULT_THEME: ThemeSpec = {
-  primary: '#b4462f',
-  accent: '#c97b3c',
-  surface: '#faf6f1',
-  radius: 14,
+  primary: '#14b8a6',
+  accent: '#5eead4',
+  surface: '#0b1114',
+  radius: 6,
 };
 
-/** 预设主题。主色偏暖、无蓝紫，符合项目配色约束。 */
+/** 预设主题：科技外观为主，保留原来的暖色系可随时切回。 */
 export const THEME_PRESETS: { key: string; name: string; spec: ThemeSpec }[] = [
-  { key: 'henna', name: '暖赭（默认）', spec: { primary: '#b4462f', accent: '#c97b3c', surface: '#faf6f1', radius: 14 } },
+  { key: 'tech', name: '深空青（默认）', spec: { primary: '#14b8a6', accent: '#5eead4', surface: '#0b1114', radius: 6 } },
+  { key: 'terminal', name: '终端绿', spec: { primary: '#4ade80', accent: '#a3e635', surface: '#0a100c', radius: 4 } },
+  { key: 'cyan', name: '电路青', spec: { primary: '#22b8cf', accent: '#67e8f9', surface: '#0a0f14', radius: 8 } },
+  { key: 'graphite', name: '石墨（浅色）', spec: { primary: '#334155', accent: '#0d9488', surface: '#f6f8f8', radius: 8 } },
+  { key: 'henna', name: '暖赭（旧版）', spec: { primary: '#b4462f', accent: '#c97b3c', surface: '#faf6f1', radius: 14 } },
   { key: 'clay', name: '陶土', spec: { primary: '#a2543a', accent: '#c08a4e', surface: '#f8f3ec', radius: 16 } },
-  { key: 'ink', name: '墨黑', spec: { primary: '#33302e', accent: '#8a6f4b', surface: '#f5f4f2', radius: 8 } },
   { key: 'jade', name: '森绿', spec: { primary: '#2f6550', accent: '#7a9440', surface: '#f4f7f2', radius: 14 } },
-  { key: 'wine', name: '酒红', spec: { primary: '#8c2f39', accent: '#b06a4a', surface: '#faf5f4', radius: 18 } },
   { key: 'amber', name: '琥珀', spec: { primary: '#9a6212', accent: '#c08a2e', surface: '#faf7ef', radius: 12 } },
 ];
 
@@ -141,12 +147,33 @@ export function buildScale(hex: string): Record<string, string> {
   return out;
 }
 
-/** 由底色推导 surface 的 50~300（都往更浅处展开，保证页面底色最浅） */
+/** 底色是否属于深色模式（科技外观靠这个开关切换整套 UI 变量） */
+export function isDarkSurface(hex: string): boolean {
+  const [r, g, b] = hexToRgb(hex);
+  return rgbToHsl(r, g, b)[2] < 45;
+}
+
+/**
+ * 由底色推导 surface 50~300。
+ *
+ * 浅色：往更浅处展开，页面底最浅；
+ * 深色：反过来往「稍亮」展开，50 = 最深（页面底），300 = 最浅（边框 / 占位）。
+ * 这样同一套 `bg-sand-50 / border-sand-200` 在两种模式下都语义正确。
+ */
 export function buildSurface(hex: string): Record<string, string> {
   const [r, g, b] = hexToRgb(hex);
   const [h, s, l] = rgbToHsl(r, g, b);
-  const l50 = clamp(l, 92, 98);
   const ss = clamp(s, 0, 40);
+  if (isDarkSurface(hex)) {
+    const l50 = clamp(l, 4, 20);
+    return {
+      '50': hslToHex(h, ss, l50),
+      '100': hslToHex(h, ss, clamp(l50 + 4, 0, 100)),
+      '200': hslToHex(h, ss * 0.9, clamp(l50 + 10, 0, 100)),
+      '300': hslToHex(h, ss * 0.8, clamp(l50 + 18, 0, 100)),
+    };
+  }
+  const l50 = clamp(l, 92, 98);
   return {
     '50': hslToHex(h, ss, l50),
     '100': hslToHex(h, ss, clamp(l50 - 4, 0, 100)),
@@ -171,9 +198,19 @@ export function buildAccent(hex: string): Record<string, string> {
 /* ── 应用到 DOM ─────────────────────────────────────────── */
 
 /** 把主题写进 :root；传 null 恢复默认 */
-export function applyTheme(spec: ThemeSpec | null): void {
+export type UiStyle = 'tech' | 'light';
+
+/** 界面风格：tech 强制深色底并开启科技装饰；light 保留浅色 */
+export function uiStyleFromSettings(st: Record<string, string> | undefined): UiStyle {
+  return st?.ui_style === 'light' ? 'light' : 'tech';
+}
+
+export function applyTheme(spec: ThemeSpec | null, style: UiStyle = 'tech'): void {
   const root = document.documentElement;
   const t = spec ?? DEFAULT_THEME;
+  // 科技外观下若设置里残留浅色底（早期用户改过主题），以深色为准
+  if (style === 'tech' && !isDarkSurface(t.surface)) t = { ...t, surface: DEFAULT_THEME.surface };
+  if (style === 'light' && isDarkSurface(t.surface)) t = { ...t, surface: '#f6f8f8' };
 
   const brand = buildScale(t.primary);
   const accent = buildAccent(t.accent);
@@ -186,6 +223,45 @@ export function applyTheme(spec: ThemeSpec | null): void {
 
   // 主色上的文字颜色（按钮、标签页等）
   root.style.setProperty('--brand-on', onPrimaryText(brand['500']));
+
+  /*
+   * 整套 UI 语义变量。深色模式下文字反白、面板变深钢灰、边框变细亮线；
+   * 浅色模式下回到接近原来的白卡片 + 墨色字。
+   * style.css 的 @theme 令牌全部指向这些变量，所以只需在这里算一次。
+   */
+  const dark = isDarkSurface(t.surface);
+  const ui: Record<string, string> = dark
+    ? {
+        '--ui-dark': '1',
+        '--ui-bg': surface['50'],
+        '--ui-panel': '#111b20',
+        '--ui-panel-2': '#16232a',
+        '--ui-hover': '#1a2b32',
+        '--ui-border': '#20343c',
+        '--ui-text': '#e2f0ee',
+        '--ui-text-2': '#8fa8a8',
+        '--ui-muted': '#4f6b6b',
+        '--ui-grid': 'rgba(94, 234, 212, 0.045)',
+        '--ui-glow': 'rgba(20, 184, 166, 0.22)',
+        '--ui-panel-line': 'rgba(94, 234, 212, 0.14)',
+      }
+    : {
+        '--ui-dark': '0',
+        '--ui-bg': surface['50'],
+        '--ui-panel': '#ffffff',
+        '--ui-panel-2': surface['100'],
+        '--ui-hover': surface['100'],
+        '--ui-border': surface['200'],
+        '--ui-text': '#1c1917',
+        '--ui-text-2': '#57534e',
+        '--ui-muted': surface['300'],
+        '--ui-grid': 'rgba(28, 25, 23, 0.035)',
+        '--ui-glow': `color-mix(in oklab, ${brand['500']} 18%, transparent)`,
+        '--ui-panel-line': `color-mix(in oklab, ${brand['500']} 10%, transparent)`,
+      };
+  for (const [k, v] of Object.entries(ui)) root.style.setProperty(k, v);
+  root.dataset.theme = dark ? 'dark' : 'light';
+  root.dataset.ui = style;
 
   // 同步浏览器 UI 色（移动端地址栏）
   let meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');

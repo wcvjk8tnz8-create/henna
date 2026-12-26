@@ -68,7 +68,7 @@ onMounted(load);
       <div class="flex h-28 items-end gap-1.5">
         <div v-for="t in stats.trend" :key="t.d" class="flex flex-1 flex-col items-center gap-1">
           <div
-            class="w-full rounded-t bg-henna-500"
+            class="w-full rounded-t bg-henna-500/100"
             :style="{ height: `${Math.max(4, (t.n / maxTrend) * 88)}px` }"
             :title="`${t.d}: ${t.n}`"
           ></div>

@@ -59,7 +59,7 @@ const current = computed(() => tabs.find((t) => t.key === tab.value) ?? tabs[0])
         v-for="t in tabs"
         :key="t.key"
         class="rounded-md px-3.5 py-1.5 text-sm font-medium transition"
-        :class="tab === t.key ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500 hover:text-ink-700'"
+        :class="tab === t.key ? 'bg-[var(--ui-panel)] text-ink-900 shadow-sm' : 'text-ink-500 hover:text-ink-700'"
         @click="pick(t.key)"
       >
         {{ t.label }}

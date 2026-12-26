@@ -108,7 +108,7 @@ onMounted(load);
                 <span class="shrink-0 text-ink-500">{{ p.n }}</span>
               </div>
               <div class="h-1.5 overflow-hidden rounded-full bg-sand-100">
-                <div class="h-full rounded-full bg-henna-500" :style="{ width: (p.n / maxProvider) * 100 + '%' }" />
+                <div class="h-full rounded-full bg-henna-500/100" :style="{ width: (p.n / maxProvider) * 100 + '%' }" />
               </div>
             </div>
           </div>
@@ -125,7 +125,7 @@ onMounted(load);
                 <span class="shrink-0 text-ink-500">{{ d.n }}</span>
               </div>
               <div class="h-1.5 overflow-hidden rounded-full bg-sand-100">
-                <div class="h-full rounded-full bg-clay-500" :style="{ width: (d.n / maxDomain) * 100 + '%' }" />
+                <div class="h-full rounded-full bg-clay-500/100" :style="{ width: (d.n / maxDomain) * 100 + '%' }" />
               </div>
             </div>
           </div>

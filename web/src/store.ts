@@ -1,6 +1,6 @@
 import { reactive, watch } from 'vue';
 import { api, clearToken as clearTokenRaw, type Me, type PublicConfig, type SetupStatus } from './api';
-import { applyTheme, themeFromSettings } from './lib/theme';
+import { applyTheme, themeFromSettings, uiStyleFromSettings } from './lib/theme';
 
 interface State {
   me: Me | null;
@@ -34,7 +34,7 @@ export async function loadConfig(): Promise<void> {
       allowRegister: true,
       strategy: 'priority',
       attachments: false,
-      settings: {},
+      settings: { ui_style: 'tech' },
     };
   }
 }
@@ -55,7 +55,7 @@ export async function loadSetup(): Promise<SetupStatus | null> {
  */
 watch(
   () => store.config?.settings,
-  (st) => applyTheme(themeFromSettings(st as Record<string, string> | undefined)),
+  (st) => applyTheme(themeFromSettings(st as Record<string, string> | undefined), uiStyleFromSettings(st as Record<string, string> | undefined)),
   { immediate: true, deep: true },
 );
 

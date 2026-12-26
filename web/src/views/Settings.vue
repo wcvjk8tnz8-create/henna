@@ -46,7 +46,7 @@ const curl = computed(() => `curl -X POST ${location.origin}/api/send \\
           <span>{{ me?.used }} / {{ me?.quota }}</span>
         </div>
         <div class="h-2 overflow-hidden rounded-full bg-sand-200">
-          <div class="h-full bg-henna-500" :style="{ width: `${quotaPct}%` }"></div>
+          <div class="h-full bg-henna-500/100" :style="{ width: `${quotaPct}%` }"></div>
         </div>
       </div>
     </div>
@@ -62,7 +62,7 @@ const curl = computed(() => `curl -X POST ${location.origin}/api/send \\
       <pre class="mt-3 overflow-auto rounded-lg bg-sand-100 p-3 text-[11px] leading-relaxed">{{ curl }}</pre>
     </div>
 
-    <div v-if="!store.config?.attachments" class="card mt-4 border-clay-400/40 bg-clay-500/5 p-5">
+    <div v-if="!store.config?.attachments" class="card mt-4 border-clay-400/40 bg-clay-500/100/5 p-5">
       <h2 class="mb-2 text-sm font-semibold text-ink-900">附件存储未启用</h2>
       <p class="mb-3 text-xs leading-relaxed text-ink-500">
         当前没有绑定 R2，收到的邮件附件只保存文件名与大小，不保存内容。

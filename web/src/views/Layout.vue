@@ -1,7 +1,10 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { RouterView, useRoute, useRouter } from 'vue-router';
-import { clearToken, loadConfig, loadMe, loadSetup, logout, store } from '../store';
+import { clearToken, loadConfig, loadMe, loadSetup, logout, store, toast } from '../store';
+import { applyTheme, themeFromSettings, uiStyleFromSettings, type UiStyle } from '../lib/theme';
+import { api } from '../api';
+import TechHud from '../components/TechHud.vue';
 
 const route = useRoute();
 const router = useRouter();
@@ -53,6 +56,39 @@ const navs = computed(() => [
   { to: '/settings', label: '账户设置', icon: 'gear' },
 ]);
 
+/* ── 界面风格快捷切换 ───────────────────────────────────
+ * 科技外观（深色 + 网格 + HUD）是默认，但有些账号的 setting 表里
+ * 存着早期改过的浅色主题，看起来就是普通浅蓝后台。
+ * 这里给一个随时能按的开关：管理员改全站，普通用户只改自己这台设备。
+ */
+const LOCAL_STYLE_KEY = 'henna.ui.style';
+const uiStyle = computed<UiStyle>(() => {
+  const local = localStorage.getItem(LOCAL_STYLE_KEY);
+  if (local === 'tech' || local === 'light') return local;
+  return uiStyleFromSettings(store.config?.settings);
+});
+const busyStyle = ref(false);
+
+async function toggleUiStyle() {
+  const next: UiStyle = uiStyle.value === 'tech' ? 'light' : 'tech';
+  busyStyle.value = true;
+  try {
+    if (isAdmin.value) {
+      await api.put('/system/settings', { ui_style: next });
+      localStorage.removeItem(LOCAL_STYLE_KEY);
+      await loadConfig();
+    } else {
+      localStorage.setItem(LOCAL_STYLE_KEY, next);
+      applyTheme(themeFromSettings(store.config?.settings), next);
+    }
+    toast(next === 'tech' ? '已切到科技外观' : '已切到清爽浅色', 'ok');
+  } catch (e) {
+    toast((e as Error).message, 'err');
+  } finally {
+    busyStyle.value = false;
+  }
+}
+
 onMounted(async () => {
   await loadConfig();
   const me = await loadMe();
@@ -62,6 +98,11 @@ onMounted(async () => {
   if (!me) {
     clearToken();
     location.replace('/login');
+  }
+  // 普通用户的本地风格覆盖要在 loadConfig 触发的全局换肤之后再应用一次
+  const local = localStorage.getItem(LOCAL_STYLE_KEY);
+  if (local === 'tech' || local === 'light') {
+    applyTheme(themeFromSettings(store.config?.settings), local);
   }
 });
 
@@ -91,7 +132,8 @@ const paths: Record<string, string> = {
   <div class="flex h-full">
     <!-- 侧边栏（桌面，可折叠） -->
     <aside
-      class="hidden shrink-0 flex-col border-r border-sand-200 bg-white transition-[width] duration-200 md:flex"
+      class="hidden shrink-0 flex-col border-r border-sand-200 transition-[width] duration-200 md:flex"
+      style="background: var(--ui-panel)"
       :class="collapsed ? 'w-[68px]' : 'w-60'"
     >
       <!-- 头部：logo + 折叠按钮 -->
@@ -99,10 +141,16 @@ const paths: Record<string, string> = {
         <img src="/logo-512.png" alt="Henna Mail" class="h-7 w-auto shrink-0" />
         <div v-if="!collapsed" class="min-w-0 flex-1 leading-tight">
           <div class="truncate text-sm font-semibold text-ink-900">{{ store.config?.appName ?? 'Henna Mail' }}</div>
-          <div class="text-[11px] text-ink-500">邮箱分发系统</div>
+          <div class="eyebrow mt-0.5">edge mail console</div>
         </div>
       </div>
+      <div v-if="!collapsed" class="mx-4 mb-3 flex items-center gap-2 border-t border-sand-200 pt-3">
+        <span class="status-dot"></span>
+        <span class="eyebrow">system online</span>
+        <span class="mono-num ml-auto text-[10px] text-ink-500">{{ clock }}</span>
+      </div>
 
+      <div v-if="!collapsed" class="eyebrow px-6 pb-1">/ navigation</div>
       <nav class="flex-1 space-y-1 px-3">
         <RouterLink
           v-for="n in navs"
@@ -116,7 +164,7 @@ const paths: Record<string, string> = {
             <path :d="paths[n.icon]" stroke-linecap="round" />
           </svg>
           <span v-if="!collapsed">{{ n.label }}</span>
-          <span v-if="n.to === '/setup'" class="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-henna-500"></span>
+          <span v-if="n.to === '/setup'" class="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-henna-500/100"></span>
         </RouterLink>
       </nav>
 
@@ -133,16 +181,29 @@ const paths: Record<string, string> = {
           </svg>
           <span v-if="!collapsed">收起侧边栏</span>
         </button>
+        <button
+          class="nav-item mt-1 w-full"
+          :class="collapsed ? 'justify-center !px-0' : ''"
+          :title="uiStyle === 'tech' ? '切到清爽浅色' : '切到科技外观'"
+          :disabled="busyStyle"
+          @click="toggleUiStyle"
+        >
+          <svg viewBox="0 0 24 24" class="h-4 w-4 shrink-0" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path v-if="uiStyle === 'tech'" d="M12 3v2m0 14v2M4.2 4.2l1.4 1.4m12.8 12.8l1.4 1.4M3 12h2m14 0h2M4.2 19.8l1.4-1.4M18.4 5.6l1.4-1.4M12 8a4 4 0 100 8 4 4 0 000-8z" stroke-linecap="round" />
+            <path v-else d="M20 14.5A8.5 8.5 0 019.5 4a8.5 8.5 0 1010.5 10.5z" stroke-linecap="round" />
+          </svg>
+          <span v-if="!collapsed">{{ uiStyle === 'tech' ? '清爽浅色' : '科技外观' }}</span>
+        </button>
       </div>
 
       <div class="border-t border-sand-200 p-3">
         <div v-if="store.me" class="mb-2 px-1">
-          <div v-if="!collapsed" class="truncate text-sm font-medium text-ink-900">{{ store.me.email }}</div>
-          <div v-else class="mx-auto mb-1 grid h-8 w-8 place-items-center rounded-full bg-henna-50 text-[11px] font-semibold text-henna-600">
+          <div v-if="!collapsed" class="mono-num truncate text-xs font-medium text-ink-900">{{ store.me.email }}</div>
+          <div v-else class="mx-auto mb-1 grid h-8 w-8 place-items-center rounded-full bg-henna-500/10 text-[11px] font-semibold text-henna-600">
             {{ (store.me.email[0] ?? '?').toUpperCase() }}
           </div>
-          <div v-if="!collapsed" class="text-[11px] text-ink-500">
-            配额 {{ store.me.used }} / {{ store.me.quota }} · {{ store.me.role }}
+          <div v-if="!collapsed" class="mono-num mt-0.5 text-[10px] uppercase tracking-wider text-ink-500">
+            quota {{ store.me.used }}/{{ store.me.quota }} · {{ store.me.role }}
           </div>
         </div>
         <button class="btn-ghost w-full" :class="collapsed ? '!px-0' : ''" :title="collapsed ? '退出登录' : undefined" @click="logout">
@@ -156,10 +217,13 @@ const paths: Record<string, string> = {
 
     <!-- 主区 -->
     <div class="flex min-w-0 flex-1 flex-col">
+      <!-- 顶部 HUD 状态条：科技外观专属 -->
+      <TechHud />
+
       <!-- 移动端顶栏 -->
-      <header class="flex items-center justify-between border-b border-sand-200 bg-white px-4 py-3 md:hidden">
+      <header class="flex items-center justify-between border-b border-sand-200 px-4 py-3 md:hidden" style="background: var(--ui-panel)">
         <div class="flex items-center gap-2">
-          <div class="grid h-8 w-8 place-items-center rounded-lg bg-henna-500" style="color: var(--brand-on, #fff)">
+          <div class="grid h-8 w-8 place-items-center rounded-lg bg-henna-500/100" style="color: var(--brand-on, #fff)">
             <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="2">
               <path d="M3 7h18v10H3z" />
               <path d="M3 7l9 6 9-6" />
@@ -171,13 +235,13 @@ const paths: Record<string, string> = {
       </header>
 
       <!-- 移动端横向导航 -->
-      <nav class="flex gap-1 overflow-x-auto border-b border-sand-200 bg-white px-2 py-2 md:hidden">
+      <nav class="flex gap-1 overflow-x-auto border-b border-sand-200 px-2 py-2 md:hidden" style="background: var(--ui-panel)">
         <RouterLink
           v-for="n in navs"
           :key="n.to"
           :to="n.to"
           class="shrink-0 rounded-full px-3 py-1.5 text-xs font-medium text-ink-500"
-          :class="route.path === n.to ? 'bg-henna-50 text-henna-600' : 'hover:bg-sand-100'"
+          :class="route.path === n.to ? 'bg-henna-500/10 text-henna-600' : 'hover:bg-sand-100'"
         >
           {{ n.label }}
         </RouterLink>
@@ -191,7 +255,7 @@ const paths: Record<string, string> = {
     <!-- 右下角写信按钮（Gmail 风格） -->
     <button
       v-if="showComposeFab"
-      class="fixed bottom-6 right-6 z-40 flex items-center gap-2 rounded-full bg-henna-500 px-4 py-3 text-sm font-medium shadow-lg transition hover:bg-henna-600 active:bg-henna-700 md:bottom-8 md:right-8"
+      class="fixed bottom-6 right-6 z-40 flex items-center gap-2 rounded-full bg-henna-500/100 px-4 py-3 text-sm font-medium shadow-lg transition hover:bg-henna-600 active:bg-henna-700 md:bottom-8 md:right-8"
       style="color: var(--brand-on, #fff)"
       title="写信"
       @click="router.push('/compose')"

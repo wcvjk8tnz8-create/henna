@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { api, type MailDetail, type MailItem } from '../api';
 import { fmtSize, fmtTime, toast } from '../store';
 import { useRouter } from 'vue-router';
+import { pickBody } from '../lib/mailbody';
 
 const router = useRouter();
 
@@ -12,19 +13,52 @@ const items = ref<MailItem[]>([]);
 const detail = ref<MailDetail | null>(null);
 const q = ref('');
 const loading = ref(false);
+const loadingMore = ref(false);
+const meta = ref({ total: 0, hiddenSpam: 0, dropped: 0 });
+const PAGE = 100;
+
+/** 列表与计数必须用同一组参数，否则「共 N 封」会对不上 */
+function queryString(extra: Record<string, string> = {}) {
+  const qs = new URLSearchParams({ box: box.value, q: q.value, ...extra });
+  if (starOnly.value) qs.set('star', '1');
+  return qs.toString();
+}
 
 async function load() {
   loading.value = true;
   try {
-    const qs = new URLSearchParams({ box: box.value, q: q.value });
-    if (starOnly.value) qs.set('star', '1');
-    items.value = await api.get<MailItem[]>(`/message?${qs}`);
+    const [list, m] = await Promise.all([
+      api.get<MailItem[]>(`/message?${queryString({ limit: String(PAGE) })}`),
+      api.get<{ total: number; hiddenSpam: number; dropped: number }>(`/message/meta?${queryString()}`).catch(() => ({ total: 0, hiddenSpam: 0, dropped: 0 })),
+    ]);
+    items.value = list;
+    meta.value = m;
+    detail.value = null;
   } catch (e) {
     toast((e as Error).message, 'err');
   } finally {
     loading.value = false;
   }
 }
+
+/** 加载更旧的邮件；第 51 封之后不再凭空消失 */
+async function loadMore() {
+  loadingMore.value = true;
+  try {
+    const more = await api.get<MailItem[]>(
+      `/message?${queryString({ limit: String(PAGE), offset: String(items.value.length) })}`,
+    );
+    const seen = new Set(items.value.map((m) => m.id));
+    items.value.push(...more.filter((m) => !seen.has(m.id)));
+    toast(`又加载了 ${more.length} 封`, 'ok');
+  } catch (e) {
+    toast((e as Error).message, 'err');
+  } finally {
+    loadingMore.value = false;
+  }
+}
+
+const hasMore = () => items.value.length < meta.value.total;
 
 async function open(id: number) {
   if (box.value === 'draft') {
@@ -77,7 +111,7 @@ const sourceLabel: Record<string, string> = {
   off: '未启用',
 };
 
-const safeHtml = computed(() => detail.value?.html_body ?? '');
+const body = computed(() => (detail.value ? pickBody(detail.value) : { kind: 'empty' as const, content: '' }));
 
 const emptyText = computed(() => {
   if (starOnly.value) return '还没有星标邮件';
@@ -95,32 +129,32 @@ onMounted(load);
   <div class="flex h-full">
     <!-- 列表 -->
     <section class="flex w-full flex-col md:w-[380px] md:shrink-0 md:border-r md:border-sand-200">
-      <div class="flex items-center gap-2 border-b border-sand-200 bg-white px-4 py-3">
+      <div class="flex items-center gap-2 border-b border-sand-200 bg-[var(--ui-panel)] px-4 py-3">
         <div class="flex gap-1 rounded-lg bg-sand-100 p-1">
           <button
             class="rounded-md px-3 py-1 text-xs font-medium"
-            :class="box === 'in' ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500'"
+            :class="box === 'in' ? 'bg-[var(--ui-panel)] text-ink-900 shadow-sm' : 'text-ink-500'"
             @click="box = 'in'"
           >
             收件箱
           </button>
           <button
             class="rounded-md px-3 py-1 text-xs font-medium"
-            :class="box === 'out' ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500'"
+            :class="box === 'out' ? 'bg-[var(--ui-panel)] text-ink-900 shadow-sm' : 'text-ink-500'"
             @click="box = 'out'"
           >
             已发送
           </button>
           <button
             class="rounded-md px-3 py-1 text-xs font-medium"
-            :class="box === 'draft' ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500'"
+            :class="box === 'draft' ? 'bg-[var(--ui-panel)] text-ink-900 shadow-sm' : 'text-ink-500'"
             @click="box = 'draft'"
           >
             草稿箱
           </button>
           <button
             class="rounded-md px-3 py-1 text-xs font-medium"
-            :class="box === 'spam' ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500'"
+            :class="box === 'spam' ? 'bg-[var(--ui-panel)] text-ink-900 shadow-sm' : 'text-ink-500'"
             title="Workers AI 判定的垃圾邮件"
             @click="box = 'spam'"
           >
@@ -129,12 +163,25 @@ onMounted(load);
         </div>
         <button
           class="shrink-0 rounded-md border px-2.5 py-1 text-xs font-medium transition"
-          :class="starOnly ? 'border-clay-400 bg-clay-500/10 text-clay-600' : 'border-sand-200 text-ink-500'"
+          :class="starOnly ? 'border-clay-400 bg-clay-500/100/10 text-clay-600' : 'border-sand-200 text-ink-500'"
           @click="starOnly = !starOnly"
         >
           ★ 星标
         </button>
         <input v-model="q" class="input !py-1.5 text-xs" placeholder="搜索主题 / 地址" @keyup.enter="load" />
+      </div>
+
+      <!-- 让「被隐藏」和「被丢弃」可见，别让人以为信凭空消失了 -->
+      <div v-if="box === 'in' && (meta.hiddenSpam || meta.dropped)" class="border-b border-sand-200 bg-[var(--ui-panel-2)] px-4 py-2 text-[11px] leading-relaxed text-ink-500">
+        <div v-if="meta.hiddenSpam">
+          <span class="status-dot mr-1.5"></span>
+          {{ meta.hiddenSpam }} 封被判为垃圾邮件，已从收件箱隐藏 ·
+          <button class="text-henna-600 underline" @click="box = 'spam'">去垃圾箱看看</button>
+        </div>
+        <div v-if="meta.dropped" class="mt-0.5">
+          ⚠ 近 7 天有 {{ meta.dropped }} 封因「收件地址未登记」未投递 ·
+          <RouterLink to="/manage?tab=inbound" class="text-henna-600 underline">查看入站日志</RouterLink>
+        </div>
       </div>
 
       <div class="min-h-0 flex-1 overflow-y-auto">
@@ -148,7 +195,7 @@ onMounted(load);
           v-for="m in items"
           :key="m.id"
           class="block w-full border-b border-sand-100 px-4 py-3 text-left transition hover:bg-sand-100"
-          :class="detail?.id === m.id ? 'bg-henna-50' : ''"
+          :class="detail?.id === m.id ? 'bg-henna-500/10' : ''"
           @click="open(m.id)"
         >
           <div class="flex items-baseline justify-between gap-2">
@@ -165,6 +212,12 @@ onMounted(load);
             <span v-if="!m.is_read" class="chip-warn">未读</span>
           </div>
         </button>
+        <div class="border-t border-sand-200 px-4 py-3 text-center text-[11px] text-ink-500">
+          <div class="mono-num">已显示 {{ items.length }} / {{ meta.total }} 封</div>
+          <button v-if="hasMore()" class="btn-ghost mt-2 !py-1.5 text-xs" :disabled="loadingMore" @click="loadMore">
+            {{ loadingMore ? '加载中…' : `加载更多（还有 ${meta.total - items.length} 封）` }}
+          </button>
+        </div>
       </div>
     </section>
 
@@ -174,7 +227,7 @@ onMounted(load);
         选择一封邮件查看内容
       </div>
       <template v-else>
-        <div class="flex items-start justify-between gap-4 border-b border-sand-200 bg-white px-6 py-4">
+        <div class="flex items-start justify-between gap-4 border-b border-sand-200 bg-[var(--ui-panel)] px-6 py-4">
           <div class="min-w-0">
             <h2 class="truncate text-base font-semibold text-ink-900">{{ detail.subject || '(无主题)' }}</h2>
             <p class="mt-1 text-xs text-ink-500">
@@ -196,7 +249,7 @@ onMounted(load);
           <div
             v-if="detail.spam_source && detail.spam_source !== 'off'"
             class="mb-4 flex flex-wrap items-center gap-2 rounded-card border px-4 py-3 text-xs"
-            :class="detail.is_spam ? 'border-henna-200 bg-henna-50 text-henna-700' : 'border-sand-200 bg-white text-ink-500'"
+            :class="detail.is_spam ? 'border-henna-200 bg-henna-500/10 text-henna-300' : 'border-sand-200 bg-[var(--ui-panel)] text-ink-500'"
           >
             <span class="font-semibold">{{ detail.is_spam ? '⚠ 疑似垃圾邮件' : '✓ 已通过垃圾侦测' }}</span>
             <span class="chip-plain">{{ sourceLabel[detail.spam_source] ?? detail.spam_source }}</span>
@@ -205,11 +258,17 @@ onMounted(load);
           </div>
 
           <div
-            v-if="detail.html_body"
-            class="prose prose-sm max-w-none rounded-card border border-sand-200 bg-white p-5"
-            v-html="safeHtml"
+            v-if="body.kind === 'html'"
+            class="prose prose-sm max-w-none rounded-card border border-sand-200 bg-[var(--ui-panel)] p-5"
+            v-html="body.content"
           ></div>
-          <pre v-else class="whitespace-pre-wrap rounded-card border border-sand-200 bg-white p-5 font-sans text-sm">{{ detail.text_body }}</pre>
+          <pre v-else-if="body.kind === 'text'" class="whitespace-pre-wrap rounded-card border border-sand-200 bg-[var(--ui-panel)] p-5 font-sans text-sm">{{ body.content }}</pre>
+          <div v-else class="card p-6 text-center text-xs leading-relaxed text-ink-500">
+            这封邮件没有可显示的正文（发件方只给了空壳 HTML 或空正文）。<br />
+            主题、发件人和附件仍然完整；可在
+            <RouterLink to="/manage?tab=inbound" class="text-henna-600 underline">入站日志</RouterLink>
+            里查到它的投递记录。
+          </div>
 
           <div v-if="detail.attachments?.length" class="mt-4 card p-4">
             <div class="mb-2 text-xs font-semibold text-ink-500">附件 {{ detail.attachments.length }}</div>
@@ -218,7 +277,7 @@ onMounted(load);
               :key="a.id"
               :href="`/api/message/attachment/${a.id}`"
               target="_blank"
-              class="mr-2 inline-block rounded-lg border border-sand-200 px-3 py-1.5 text-xs text-henna-600 hover:bg-henna-50"
+              class="mr-2 inline-block rounded-lg border border-sand-200 px-3 py-1.5 text-xs text-henna-600 hover:bg-henna-500/10"
             >
               {{ a.name }} · {{ fmtSize(a.size) }}
             </a>

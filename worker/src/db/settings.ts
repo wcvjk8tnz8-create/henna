@@ -68,10 +68,11 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   login_bg_api: '',
   login_opacity: '0.92',
   // ── 站点主题（运行时换肤）
-  theme_primary: '#b4462f',
-  theme_accent: '#c97b3c',
-  theme_surface: '#faf6f1',
-  theme_radius: '14',
+  // 默认「深空青」科技外观；浅色暖赭等仍可从预设切回
+  theme_primary: '#14b8a6',
+  theme_accent: '#5eead4',
+  theme_surface: '#0b1114',
+  theme_radius: '6',
   // ── 内置云层（WebGL shader）配色与动态
   login_shader_sky_top: '#3876ba',
   login_shader_sky_bottom: '#8cbfe8',

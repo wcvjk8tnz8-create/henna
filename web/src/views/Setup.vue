@@ -107,13 +107,13 @@ function stepHint(key: string) {
             下面四步走完就能正常收发。
           </p>
         </div>
-        <div class="shrink-0 rounded-xl bg-henna-50 px-3 py-2 text-center">
+        <div class="shrink-0 rounded-xl bg-henna-500/10 px-3 py-2 text-center">
           <div class="text-lg font-semibold text-henna-600">{{ status?.completed ?? 0 }}/{{ status?.total ?? 4 }}</div>
           <div class="text-[10px] text-ink-500">已完成</div>
         </div>
       </div>
       <div class="mt-4 h-2 overflow-hidden rounded-full bg-sand-100">
-        <div class="h-full rounded-full bg-henna-500 transition-all duration-500" :style="{ width: percent + '%' }"></div>
+        <div class="h-full rounded-full bg-henna-500/100 transition-all duration-500" :style="{ width: percent + '%' }"></div>
       </div>
     </div>
 
@@ -124,8 +124,8 @@ function stepHint(key: string) {
       <section class="card mb-4 p-5">
         <div class="flex items-start gap-3">
           <div
-            class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold"
-            :class="stepDone('address') ? 'bg-henna-500 text-white' : 'bg-sand-200 text-ink-500'"
+            class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold" style="color: var(--brand-on, #fff)"
+            :class="stepDone('address') ? 'bg-henna-500/100' : 'bg-sand-200 text-ink-500'"
           >
             {{ stepDone('address') ? '✓' : '1' }}
           </div>
@@ -145,8 +145,8 @@ function stepHint(key: string) {
       <section class="card mb-4 p-5">
         <div class="flex items-start gap-3">
           <div
-            class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold"
-            :class="stepDone('provider') ? 'bg-henna-500 text-white' : 'bg-sand-200 text-ink-500'"
+            class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold" style="color: var(--brand-on, #fff)"
+            :class="stepDone('provider') ? 'bg-henna-500/100' : 'bg-sand-200 text-ink-500'"
           >
             {{ stepDone('provider') ? '✓' : '2' }}
           </div>
@@ -154,7 +154,7 @@ function stepHint(key: string) {
             <h2 class="text-sm font-semibold text-ink-900">接上发信服务商</h2>
             <p class="mt-1 text-xs leading-relaxed text-ink-500">{{ stepHint('provider') }}</p>
 
-            <div v-if="status.onlySelfTest" class="mt-3 rounded-lg bg-clay-50 p-3 text-xs text-clay-700">
+            <div v-if="status.onlySelfTest" class="mt-3 rounded-lg bg-clay-500/10 p-3 text-xs text-clay-400">
               ⚠️ 现在只有「自测通道（noop）」—— 它只记录日志，<b>不会真的把信送出去</b>。
               所以你会觉得「能发但对方收不到」。加一个真实服务商就好了。
             </div>
@@ -191,8 +191,8 @@ function stepHint(key: string) {
       <section class="card mb-4 p-5">
         <div class="flex items-start gap-3">
           <div
-            class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold"
-            :class="stepDone('domain') ? 'bg-henna-500 text-white' : 'bg-sand-200 text-ink-500'"
+            class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold" style="color: var(--brand-on, #fff)"
+            :class="stepDone('domain') ? 'bg-henna-500/100' : 'bg-sand-200 text-ink-500'"
           >
             {{ stepDone('domain') ? '✓' : '3' }}
           </div>
@@ -227,8 +227,8 @@ function stepHint(key: string) {
       <section class="card mb-4 p-5">
         <div class="flex items-start gap-3">
           <div
-            class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold"
-            :class="stepDone('send') ? 'bg-henna-500 text-white' : 'bg-sand-200 text-ink-500'"
+            class="grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-semibold" style="color: var(--brand-on, #fff)"
+            :class="stepDone('send') ? 'bg-henna-500/100' : 'bg-sand-200 text-ink-500'"
           >
             {{ stepDone('send') ? '✓' : '4' }}
           </div>
@@ -259,7 +259,7 @@ function stepHint(key: string) {
             <p class="mt-1.5 text-[11px] text-ink-500">
               不知道发给谁？填自己的另一个邮箱（QQ / Gmail 都行），或者上面「最近联系过」里挑一个。
             </p>
-            <div v-if="testResult" class="mt-3 rounded-lg p-3 text-xs" :class="testResult.ok ? 'bg-henna-50 text-henna-700' : 'bg-clay-50 text-clay-700'">
+            <div v-if="testResult" class="mt-3 rounded-lg p-3 text-xs" :class="testResult.ok ? 'bg-henna-500/10 text-henna-300' : 'bg-clay-500/10 text-clay-400'">
               {{ testResult.text }}
             </div>
             <div class="mt-3">

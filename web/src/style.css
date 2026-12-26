@@ -3,68 +3,81 @@
 /**
  * 运行时主题变量。
  *
- * 关键点：Tailwind v4 的 @theme 是编译期的，但它的值可以是 var()，
- * 生成的 utility 会是 `background-color: var(--color-henna-500)`，
- * 而 --color-henna-500 又指向 --brand-500 —— CSS 变量在运行时解析，
- * 所以 JS 改写 :root 上的 --brand-500 就能实时换肤，无需重新构建。
+ * Tailwind v4 的 @theme 是编译期的，但它的值可以是 var()：
+ * `bg-henna-500` 会编译成 `var(--color-henna-500)` → `var(--brand-500)`，
+ * 而 --brand-500 由 lib/theme.ts 在运行时写进 :root，
+ * 所以改主题色不需要重新构建 CSS。
  *
- * 透明度写法（如 bg-henna-500/10）会编译成
- * color-mix(in oklab, var(--color-henna-500) 10%, transparent)，
- * 同样是运行时解析，一并生效。
+ * 科技外观（深色）：--ui-* 是一整套语义变量，由 applyTheme 按底色明暗
+ * 一次性算好；sand / ink 令牌全部指向它，深浅模式共用同一套组件类名。
  */
 :root {
-  --brand-50: #fdf4f0;
-  --brand-100: #f9e4da;
-  --brand-200: #f0c4ae;
-  --brand-300: #e5a288;
-  --brand-400: #d1714f;
-  --brand-500: #b4462f;
-  --brand-600: #97381f;
-  --brand-700: #7a2c18;
+  --brand-50: #e9fbf7;
+  --brand-100: #c9f5ec;
+  --brand-200: #93e9d9;
+  --brand-300: #5ed9c4;
+  --brand-400: #2cc9ae;
+  --brand-500: #14b8a6;
+  --brand-600: #0d9488;
+  --brand-700: #0b736b;
 
-  --accent-400: #d99256;
-  --accent-500: #c97b3c;
-  --accent-600: #a9622b;
+  --accent-400: #8df3df;
+  --accent-500: #5eead4;
+  --accent-600: #2bc4ae;
 
-  --surface-50: #faf6f1;
-  --surface-100: #f3ece4;
-  --surface-200: #e7dcd0;
-  --surface-300: #d3c4b4;
+  --surface-50: #0b1114;
+  --surface-100: #111b20;
+  --surface-200: #1a2b32;
+  --surface-300: #2b464f;
 
-  --ui-radius: 14px;
+  /* 语义 UI 变量（applyTheme 覆写） */
+  --ui-bg: #0b1114;
+  --ui-panel: #111b20;
+  --ui-panel-2: #16232a;
+  --ui-hover: #1a2b32;
+  --ui-border: #20343c;
+  --ui-text: #e2f0ee;
+  --ui-text-2: #8fa8a8;
+  --ui-muted: #4f6b6b;
+  --ui-grid: rgba(94, 234, 212, 0.045);
+  --ui-glow: rgba(20, 184, 166, 0.22);
+  --ui-panel-line: rgba(94, 234, 212, 0.14);
+
+  --ui-radius: 6px;
 }
 
-/* ── Henna 设计令牌：暖赭 / 陶土 / 墨底，无冷色渐变 ───────────────── */
+/* ── 设计令牌 ─────────────────────────────────────────────── */
 @theme {
-  --color-sand-50: var(--surface-50); /* #faf6f1 */
-  --color-sand-100: var(--surface-100); /* #f3ece4 */
-  --color-sand-200: var(--surface-200); /* #e7dcd0 */
-  --color-sand-300: var(--surface-300); /* #d3c4b4 */
+  --color-sand-50: var(--ui-bg);
+  --color-sand-100: var(--ui-hover);
+  --color-sand-200: var(--ui-border);
+  --color-sand-300: var(--ui-muted);
 
-  --color-henna-50: var(--brand-50); /* #fdf4f0 */
-  --color-henna-100: var(--brand-100); /* #f9e4da */
-  --color-henna-200: var(--brand-200); /* #f0c4ae */
-  --color-henna-300: var(--brand-300); /* #e5a288 */
-  --color-henna-400: var(--brand-400); /* #d1714f */
-  --color-henna-500: var(--brand-500); /* #b4462f */
-  --color-henna-600: var(--brand-600); /* #97381f */
-  --color-henna-700: var(--brand-700); /* #7a2c18 */
+  --color-henna-50: var(--brand-50);
+  --color-henna-100: var(--brand-100);
+  --color-henna-200: var(--brand-200);
+  --color-henna-300: var(--brand-300);
+  --color-henna-400: var(--brand-400);
+  --color-henna-500: var(--brand-500);
+  --color-henna-600: var(--brand-600);
+  --color-henna-700: var(--brand-700);
 
-  --color-clay-400: var(--accent-400); /* #d99256 */
-  --color-clay-500: var(--accent-500); /* #c97b3c */
-  --color-clay-600: var(--accent-600); /* #a9622b */
+  --color-clay-400: var(--accent-400);
+  --color-clay-500: var(--accent-500);
+  --color-clay-600: var(--accent-600);
 
-  --color-ink-500: #57534e;
-  --color-ink-700: #292524;
-  --color-ink-800: #1f1b18;
-  --color-ink-900: #1c1917;
+  --color-ink-500: var(--ui-text-2);
+  --color-ink-700: var(--ui-text);
+  --color-ink-800: var(--ui-text);
+  --color-ink-900: var(--ui-text);
 
-  --color-jade-500: #3f7d63;
-  --color-jade-600: #2f6550;
+  --color-jade-500: #34d399;
+  --color-jade-600: #10b981;
 
   --font-sans: 'Inter', 'PingFang SC', 'Microsoft YaHei', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SFMono-Regular', 'Menlo', 'Consolas', monospace;
 
-  --radius-card: var(--ui-radius); /* 14px */
+  --radius-card: var(--ui-radius);
 }
 
 @layer base {
@@ -74,38 +87,73 @@
     height: 100%;
   }
   body {
-    @apply bg-sand-50 text-ink-900 font-sans antialiased;
+    @apply bg-sand-50 font-sans antialiased;
+    color: var(--ui-text);
+    /* 极细网格底纹：科技感来自结构线，不用渐变 */
+    background-image:
+      linear-gradient(var(--ui-grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--ui-grid) 1px, transparent 1px);
+    background-size: 32px 32px;
+    background-attachment: fixed;
   }
   ::selection {
-    @apply bg-henna-200 text-ink-900;
+    background: var(--brand-500);
+    color: var(--brand-on, #fff);
+  }
+  /* 滚动条也跟着暗色走 */
+  * {
+    scrollbar-color: var(--ui-border) transparent;
+    scrollbar-width: thin;
   }
 }
 
-/* ── 自定义 utility（用 @utility 定义，才能被 @apply 引用） ───────── */
+/* ── 自定义 utility（@utility 才能被 @apply 引用） ───────── */
 @utility btn {
   @apply inline-flex items-center justify-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition
          disabled:cursor-not-allowed disabled:opacity-50;
 }
 
+/** 卡片：细边框 + 顶部高光线 + 角标，深色下带一层极淡发光 */
 @utility card {
-  @apply rounded-card border border-sand-200 bg-white shadow-[0_1px_2px_rgba(28,25,23,0.04)];
+  @apply relative rounded-card border border-sand-200;
+  background: var(--ui-panel);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12), inset 0 1px 0 var(--ui-panel-line);
+}
+.card::before {
+  content: '';
+  position: absolute;
+  top: -1px;
+  left: 10px;
+  width: 22px;
+  height: 2px;
+  background: var(--brand-500);
+  opacity: 0.7;
+  pointer-events: none;
 }
 
 @utility input {
-  @apply w-full rounded-lg border border-sand-200 bg-white px-3 py-2 text-sm text-ink-900
-         placeholder:text-sand-300 focus:border-henna-400 focus:outline-none focus:ring-2 focus:ring-henna-100;
+  @apply w-full rounded-lg border border-sand-200 px-3 py-2 text-sm
+         placeholder:text-sand-300 focus:border-henna-400 focus:outline-none focus:ring-2 focus:ring-henna-500/15;
+  background: var(--ui-panel-2);
+  color: var(--ui-text);
 }
 
 @utility label {
-  @apply mb-1 block text-xs font-medium text-ink-500;
+  @apply mb-1 block text-xs font-medium tracking-wide;
+  color: var(--ui-text-2);
 }
 
 @utility chip {
-  @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[11px] font-medium;
+  @apply inline-flex items-center gap-1 rounded px-2 py-0.5 font-mono text-[10px] font-medium uppercase tracking-wider;
 }
 
 @utility nav-item {
-  @apply flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium text-ink-500 transition hover:bg-sand-100 hover:text-ink-900;
+  @apply relative flex items-center gap-2.5 rounded-lg px-3 py-2 text-sm font-medium transition;
+  color: var(--ui-text-2);
+}
+.nav-item:hover {
+  background: var(--ui-hover);
+  color: var(--ui-text);
 }
 
 @utility tbl {
@@ -116,36 +164,190 @@
   .table {
     @apply tbl;
   }
-  /* 主色上的文字用 --brand-on：主色偏亮时自动转深色字，保证对比度 */
   .btn-primary {
     @apply btn bg-henna-500 hover:bg-henna-600 active:bg-henna-700;
     color: var(--brand-on, #fff);
+    box-shadow: 0 0 0 1px color-mix(in oklab, var(--brand-500) 40%, transparent), 0 4px 16px var(--ui-glow);
   }
   .btn-ghost {
-    @apply btn border border-sand-200 bg-white text-ink-700 hover:bg-sand-100;
+    @apply btn border border-sand-200;
+    background: var(--ui-panel-2);
+    color: var(--ui-text);
+  }
+  .btn-ghost:hover {
+    background: var(--ui-hover);
+    border-color: var(--brand-500);
   }
   .btn-danger {
-    @apply btn border border-henna-200 bg-white text-henna-600 hover:bg-henna-50;
+    @apply btn border border-henna-500/30;
+    background: transparent;
+    color: var(--brand-400);
+  }
+  .btn-danger:hover {
+    background: var(--brand-500);
+    color: var(--brand-on, #fff);
   }
   .chip-plain {
-    @apply chip bg-sand-100 text-ink-500;
+    @apply chip border border-sand-200;
+    background: var(--ui-panel-2);
+    color: var(--ui-text-2);
   }
   .chip-ok {
-    @apply chip bg-jade-500/10 text-jade-600;
+    @apply chip;
+    background: color-mix(in oklab, #34d399 14%, transparent);
+    color: #6ee7b7;
   }
   .chip-warn {
-    @apply chip bg-clay-500/10 text-clay-600;
+    @apply chip;
+    background: color-mix(in oklab, #fbbf24 14%, transparent);
+    color: #fcd34d;
   }
   .chip-err {
-    @apply chip bg-henna-500/10 text-henna-600;
+    @apply chip;
+    background: color-mix(in oklab, var(--brand-500) 16%, transparent);
+    color: var(--brand-300);
   }
   .nav-item-active {
-    @apply bg-henna-50 text-henna-600;
+    background: color-mix(in oklab, var(--brand-500) 12%, transparent);
+    color: var(--brand-300);
+  }
+  /* 激活项左侧的发光指示条 */
+  .nav-item-active::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 20%;
+    bottom: 20%;
+    width: 2px;
+    border-radius: 2px;
+    background: var(--brand-500);
+    box-shadow: 0 0 10px var(--brand-500);
   }
   .table th {
-    @apply border-b border-sand-200 px-3 py-2 text-xs font-semibold uppercase tracking-wide text-ink-500;
+    @apply border-b border-sand-200 px-3 py-2 font-mono text-[11px] font-semibold uppercase tracking-widest;
+    color: var(--ui-text-2);
   }
   .table td {
-    @apply border-b border-sand-100 px-3 py-2.5;
+    @apply border-b border-sand-200/60 px-3 py-2.5;
   }
+  .table tbody tr:hover {
+    background: var(--ui-hover);
+  }
+}
+
+/* ── 科技外观 HUD 状态条 ─────────────────────────────── */
+.tech-hud {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  height: 30px;
+  padding: 0 1.15rem;
+  border-bottom: 1px solid var(--ui-border);
+  background: var(--ui-panel);
+  font-family: var(--font-mono);
+  flex-shrink: 0;
+}
+html[data-ui='light'] .tech-hud { display: none; }
+
+/* 科技外观专属装饰：角标、发光分隔、等宽标题 */
+html[data-ui='tech'] .card::after {
+  content: '';
+  position: absolute;
+  right: -1px;
+  bottom: -1px;
+  width: 10px;
+  height: 10px;
+  border-right: 1px solid var(--brand-500);
+  border-bottom: 1px solid var(--brand-500);
+  opacity: 0.45;
+  pointer-events: none;
+}
+html[data-ui='tech'] aside {
+  box-shadow: inset -1px 0 0 var(--ui-panel-line);
+}
+html[data-ui='tech'] .nav-item-active {
+  box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--brand-500) 22%, transparent);
+}
+html[data-ui='tech'] h1,
+html[data-ui='tech'] h2 {
+  letter-spacing: -0.01em;
+}
+html[data-ui='tech'] .eyebrow { color: var(--ui-text-2); }
+
+/* 科技感辅助类：等宽数字、状态点、分区小标题、扫描线 */
+.mono-num {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+.status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brand-500);
+  box-shadow: 0 0 8px var(--brand-500);
+  animation: pulse-dot 2.4s ease-in-out infinite;
+}
+@keyframes pulse-dot {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.35; }
+}
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ui-muted);
+}
+.scan-line {
+  position: relative;
+  overflow: hidden;
+}
+.scan-line::after {
+  content: '';
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--brand-500), transparent);
+  opacity: 0.35;
+  pointer-events: none;
+}
+
+
+/*
+ * 登录页局部浅色语义。
+ * 主界面走深色科技外观，但登录页左侧是 Cloud Shader 晴空、右侧是白色
+ * 磨砂面板，文字必须保持深色才可读。这里只覆写 --ui-* 语义变量，
+ * 不碰 CloudShader / CloudSky / 背景与 shader 配色相关的任何东西。
+ */
+.login-shell {
+  --ui-bg: #ffffff;
+  --ui-panel: #ffffff;
+  --ui-panel-2: #f3ece4;
+  --ui-hover: #f3ece4;
+  --ui-border: #e7dcd0;
+  --ui-text: #1c1917;
+  --ui-text-2: #57534e;
+  --ui-muted: #a8a29e;
+  --ui-glow: color-mix(in oklab, var(--brand-500) 18%, transparent);
+  --ui-panel-line: rgba(28, 25, 23, 0.05);
+}
+.login-shell .eyebrow { color: #8a837d; }
+
+/*
+ * @theme 令牌（--color-*）是在 :root 上定义的，其内部 var(--ui-text) 会
+ * 在 :root 处就解析完毕，子元素局部改 --ui-* 影响不到它。
+ * 所以登录页还要显式覆写一遍 Tailwind 令牌，两处保持一致。
+ */
+.login-shell {
+  --color-ink-500: #57534e;
+  --color-ink-700: #1c1917;
+  --color-ink-800: #1c1917;
+  --color-ink-900: #1c1917;
+  --color-sand-50: #ffffff;
+  --color-sand-100: #f3ece4;
+  --color-sand-200: #e7dcd0;
+  --color-sand-300: #a8a29e;
 }

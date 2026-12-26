@@ -30,51 +30,105 @@ interface MessageRow {
   created_at: number;
 }
 
+/** 列表与计数共用的筛选条件，避免两处口径不一致（「共 N 封」必须和列表对得上） */
+interface WhereCtx {
+  query: (k: string) => string | undefined;
+  env: Env;
+  userId: number;
+  role: string;
+}
+async function buildWhere(c: WhereCtx) {
+  const boxRaw = c.query('box') ?? 'in';
+  const box = (['in', 'out', 'draft', 'spam'] as const).includes(boxRaw as never)
+    ? (boxRaw as 'in' | 'out' | 'draft' | 'spam')
+    : 'in';
+  const q = (c.query('q') ?? '').trim();
+  const all = c.query('scope') === 'all' && c.role === 'admin';
+  const p = all ? 'm.' : '';
+  const direction = box === 'spam' ? 'in' : box;
+
+  let sql = all
+    ? ` FROM mail_message m LEFT JOIN user u ON u.id = m.user_id WHERE m.direction = ?`
+    : ` FROM mail_message WHERE direction = ? AND user_id = ?`;
+  const args: unknown[] = [direction];
+  if (!all) args.push(c.userId);
+
+  let hiddenSpam = false;
+  if (box === 'spam') {
+    sql += ` AND ${p}is_spam = 1`;
+  } else if (box === 'in' && c.query('include_spam') !== '1') {
+    const st = await getAllSettings(c.env.DB);
+    if (isTrue(st.spam_hide_inbox)) {
+      sql += ` AND ${p}is_spam = 0`;
+      hiddenSpam = true;
+    }
+  }
+  if (c.query('star') === '1') sql += ` AND ${p}is_star = 1`;
+  if (q) {
+    sql += ` AND (${p}subject LIKE ? OR ${p}from_addr LIKE ? OR ${p}to_addr LIKE ?)`;
+    args.push(`%${q}%`, `%${q}%`, `%${q}%`);
+  }
+  return { sql, args, p, all, hiddenSpam, box };
+}
+
 /**
  * 列表。
  *
  * 默认**只看自己的** —— 管理员也一样。要看全部走 scope=all（仅管理员）。
  * box=spam 是垃圾箱视图（收信里被判为垃圾的那些）。
- * 收件箱默认隐藏垃圾邮件，由 spam_hide_inbox 控制，避免正常列表被污染。
+ *
+ * 「有时候邮件看不到」最常见的原因就是这里：早期默认 limit=50，
+ * 第 51 封之后直接不返回，前端也没有加载更多，看起来像信丢了。
+ * 现在默认 200，并配合 /meta 的总数在前端做「加载更多」。
  */
 message.get('/', authRequired, async (c) => {
   const user = c.get('user');
-  const boxRaw = c.req.query('box') ?? 'in';
-  const box = (['in', 'out', 'draft', 'spam'] as const).includes(boxRaw as never)
-    ? (boxRaw as 'in' | 'out' | 'draft' | 'spam')
-    : 'in';
-  const q = (c.req.query('q') ?? '').trim();
-  const limit = clamp(Number(c.req.query('limit') ?? 50), 1, 200);
+  const limit = clamp(Number(c.req.query('limit') ?? 200), 1, 500);
   const offset = clamp(Number(c.req.query('offset') ?? 0), 0, 100000);
-
-  // scope=all 仅管理员可用；普通用户传了也无效（按自己的返回）
-  const all = c.req.query('scope') === 'all' && user.role === 'admin';
-  const p = all ? 'm.' : '';
-  const direction = box === 'spam' ? 'in' : box;
-
-  let sql = all
-    ? `SELECT m.id, m.user_id, m.address_id, m.direction, m.from_addr, m.from_name, m.to_addr, m.subject, m.is_read, m.is_star, m.is_spam, m.spam_score, m.spam_reason, m.spam_source, m.size, m.created_at, u.email AS owner FROM mail_message m LEFT JOIN user u ON u.id = m.user_id WHERE m.direction = ?`
-    : `SELECT id, user_id, address_id, direction, from_addr, from_name, to_addr, subject, is_read, is_star, is_spam, spam_score, spam_reason, spam_source, size, created_at FROM mail_message WHERE direction = ? AND user_id = ?`;
-  const args: unknown[] = [direction];
-  if (!all) args.push(user.id);
-
-  if (box === 'spam') {
-    sql += ` AND ${p}is_spam = 1`;
-  } else if (box === 'in' && c.req.query('include_spam') !== '1') {
-    const st = await getAllSettings(c.env.DB);
-    if (isTrue(st.spam_hide_inbox)) sql += ` AND ${p}is_spam = 0`;
-  }
-
-  if (c.req.query('star') === '1') sql += ` AND ${p}is_star = 1`;
-  if (q) {
-    sql += ` AND (${p}subject LIKE ? OR ${p}from_addr LIKE ? OR ${p}to_addr LIKE ?)`;
-    args.push(`%${q}%`, `%${q}%`, `%${q}%`);
-  }
-  sql += ` ORDER BY ${p}created_at DESC LIMIT ? OFFSET ?`;
-  args.push(limit, offset);
-
-  const rows = await qAll<MessageRow & { owner?: string }>(c.env.DB, sql, ...args);
+  const w = await buildWhere({ query: (k) => c.req.query(k), env: c.env, userId: user.id, role: user.role });
+  const select = w.all
+    ? `SELECT m.id, m.user_id, m.address_id, m.direction, m.from_addr, m.from_name, m.to_addr, m.subject, m.is_read, m.is_star, m.is_spam, m.spam_score, m.spam_reason, m.spam_source, m.size, m.created_at, u.email AS owner`
+    : `SELECT id, user_id, address_id, direction, from_addr, from_name, to_addr, subject, is_read, is_star, is_spam, spam_score, spam_reason, spam_source, size, created_at`;
+  const rows = await qAll<MessageRow & { owner?: string }>(
+    c.env.DB,
+    `${select}${w.sql} ORDER BY ${w.p}created_at DESC LIMIT ? OFFSET ?`,
+    ...w.args,
+    limit,
+    offset,
+  );
   return c.json(ok(rows));
+});
+
+/**
+ * 列表元信息：总数 + 被隐藏的垃圾邮件数。
+ *
+ * 前端用它显示「共 N 封」并判断有没有下一页；
+ * hiddenSpam 让「被 AI 判成垃圾所以没出现在收件箱」这件事可见，
+ * 而不是让人以为信丢了。
+ */
+message.get('/meta', authRequired, async (c) => {
+  const user = c.get('user');
+  const w = await buildWhere({ query: (k) => c.req.query(k), env: c.env, userId: user.id, role: user.role });
+  const row = await qOne<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n${w.sql}`, ...w.args);
+  let hiddenSpam = 0;
+  if (w.hiddenSpam) {
+    // 同一组筛选条件，但只看被判垃圾的那些
+    const spamSql = w.sql.replace(/ AND (m\.)?is_spam = 0/, ' AND $1is_spam = 1');
+    const sr = await qOne<{ n: number }>(c.env.DB, `SELECT COUNT(*) AS n${spamSql}`, ...w.args);
+    hiddenSpam = sr?.n ?? 0;
+  }
+  // 「收件地址无人认领」的邮件不会进 mail_message，只在入站日志里留痕。
+  // 把它也报出来，否则用户只会觉得「有些信凭空消失了」。
+  let dropped = 0;
+  if (w.box === 'in') {
+    const dr = await qOne<{ n: number }>(
+      c.env.DB,
+      "SELECT COUNT(*) AS n FROM inbound_log WHERE status = 'dropped' AND created_at > ?",
+      Date.now() - 7 * 86400000,
+    ).catch(() => null);
+    dropped = dr?.n ?? 0;
+  }
+  return c.json(ok({ total: row?.n ?? 0, hiddenSpam, dropped, scopeAll: w.all }));
 });
 
 message.get('/:id', authRequired, async (c) => {

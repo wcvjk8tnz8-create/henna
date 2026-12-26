@@ -63,7 +63,9 @@ export async function ingestInbound(
 
   /* 去重：Postmark 最多重试 10 次、SendGrid 重试 3 天，必须幂等。
    * 优先用服务商事件 id，其次用 Message-ID。 */
-  const dedupeKeys = [mail.eventId, mail.messageId].filter((v): v is string => !!v);
+  const dedupeKeys = [...new Set([mail.eventId, mail.messageId])].filter(
+    (v): v is string => typeof v === 'string' && v.trim().length > 0,
+  );
   for (const k of dedupeKeys) {
     const dup = await qOne<{ id: number }>(
       env.DB,
@@ -72,7 +74,11 @@ export async function ingestInbound(
       k,
       k,
     ).catch(() => null);
-    if (dup) return { status: 'duplicate', messageId: dup.id, reason: `重复投递 ${k}` };
+    if (dup) {
+      // 重复也要留痕：之前直接 return，排查「这封信怎么没出现」时日志里一片空白
+      await logInbound(env, mail, null, 'duplicate', `重复投递 ${k}`, dup.id);
+      return { status: 'duplicate', messageId: dup.id, reason: `重复投递 ${k}` };
+    }
   }
 
   /* 归属匹配：先按原样查，查不到把 +tag 去掉再查。

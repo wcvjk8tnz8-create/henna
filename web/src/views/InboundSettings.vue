@@ -150,7 +150,7 @@ onMounted(load);
 <template>
   <div class="space-y-4">
     <!-- 说明 -->
-    <div class="rounded-card border border-henna-200 bg-henna-50 p-4">
+    <div class="rounded-card border border-henna-200 bg-henna-500/10 p-4">
       <div class="flex flex-wrap items-center gap-2">
         <span class="chip chip-ok">Cloudflare Email Routing</span>
         <span class="text-xs text-ink-500">域名托管在 CF 时走这条，不用配置</span>
@@ -206,11 +206,11 @@ onMounted(load);
               <span class="chip-plain">{{ src.label }}</span>
               <span class="text-xs text-ink-500">{{ src.where }}</span>
             </span>
-            <span class="text-xs text-ink-400">{{ openSource === src.key ? '收起 ▲' : '展开 ▼' }}</span>
+            <span class="text-xs text-ink-500">{{ openSource === src.key ? '收起 ▲' : '展开 ▼' }}</span>
           </button>
           <div v-if="openSource === src.key" class="bg-sand-50 px-5 pb-4 pt-1">
             <div class="flex flex-wrap items-center gap-2">
-              <code class="min-w-0 flex-1 truncate rounded-lg bg-white px-3 py-2 font-mono text-[11px] text-ink-700">{{ src.url }}</code>
+              <code class="min-w-0 flex-1 truncate rounded-lg bg-[var(--ui-panel)] px-3 py-2 font-mono text-[11px] text-ink-700">{{ src.url }}</code>
               <button class="btn-ghost !py-1.5 text-xs" @click="copy(src.url, 'URL 已复制')">复制</button>
             </div>
             <dl class="mt-3 space-y-1.5 text-xs">

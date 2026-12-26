@@ -147,7 +147,7 @@ async function send() {
     <!-- 发不出信时先把话说清楚：TG 反馈里最常见的一条就是「能收不能发」 -->
     <div v-if="blocked()" class="card mb-4 border-l-4 border-l-henna-500 p-4">
       <div class="flex items-start gap-3">
-        <div class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-henna-50 text-henna-600">
+        <div class="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-henna-500/10 text-henna-600">
           <svg viewBox="0 0 24 24" class="h-4 w-4" fill="none" stroke="currentColor" stroke-width="1.8">
             <path d="M12 9v4m0 4h.01M10.3 3.9L2.4 17.5A2 2 0 004.1 20.5h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z" stroke-linecap="round" />
           </svg>
@@ -216,14 +216,14 @@ async function send() {
           <div class="flex gap-1 rounded-lg bg-sand-100 p-0.5">
             <button
               class="rounded px-2.5 py-1 text-xs font-medium"
-              :class="mode === 'html' ? 'bg-white text-ink-900' : 'text-ink-500'"
+              :class="mode === 'html' ? 'bg-[var(--ui-panel)] text-ink-900' : 'text-ink-500'"
               @click="mode = 'html'"
             >
               HTML
             </button>
             <button
               class="rounded px-2.5 py-1 text-xs font-medium"
-              :class="mode === 'text' ? 'bg-white text-ink-900' : 'text-ink-500'"
+              :class="mode === 'text' ? 'bg-[var(--ui-panel)] text-ink-900' : 'text-ink-500'"
               @click="mode = 'text'"
             >
               纯文本

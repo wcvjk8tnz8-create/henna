@@ -127,7 +127,7 @@ onMounted(load);
         <button class="btn-primary" @click="gen">生成</button>
       </div>
 
-      <div v-if="justCodes.length" class="mt-4 rounded-lg border border-henna-200 bg-henna-50 p-3">
+      <div v-if="justCodes.length" class="mt-4 rounded-lg border border-henna-200 bg-henna-500/10 p-3">
         <div class="mb-2 flex items-center justify-between">
           <span class="text-xs font-semibold text-henna-600">本次生成（点击复制）</span>
           <button class="text-xs text-ink-500 hover:text-henna-600" @click="copyAll">复制全部</button>
@@ -136,7 +136,7 @@ onMounted(load);
           <button
             v-for="c in justCodes"
             :key="c"
-            class="rounded-lg border border-sand-200 bg-white px-2.5 py-1 font-mono text-xs text-ink-700 hover:border-henna-300"
+            class="rounded-lg border border-sand-200 bg-[var(--ui-panel)] px-2.5 py-1 font-mono text-xs text-ink-700 hover:border-henna-300"
             @click="copy(c)"
           >
             {{ c }}
@@ -153,7 +153,7 @@ onMounted(load);
             v-for="k in (['all', 'active', 'used', 'expired'] as const)"
             :key="k"
             class="rounded-md px-3 py-1 text-xs font-medium"
-            :class="filter === k ? 'bg-white text-ink-900 shadow-sm' : 'text-ink-500'"
+            :class="filter === k ? 'bg-[var(--ui-panel)] text-ink-900 shadow-sm' : 'text-ink-500'"
             @click="filter = k"
           >
             {{ k === 'all' ? '全部' : label[k] }} {{ counts[k] }}
@@ -204,7 +204,7 @@ onMounted(load);
             <td class="text-xs text-ink-600">{{ i.quota }}</td>
             <td class="text-xs text-ink-500">{{ i.expire_at ? fmtTime(i.expire_at) : '长期有效' }}</td>
             <td>
-              <button class="text-xs text-ink-400 hover:text-henna-600" @click="remove(i)">删除</button>
+              <button class="text-xs text-ink-500 hover:text-henna-600" @click="remove(i)">删除</button>
             </td>
           </tr>
         </tbody>

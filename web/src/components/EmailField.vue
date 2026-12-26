@@ -151,7 +151,7 @@ function isActive(d: string) {
       >
         <ul
           v-if="open"
-          class="absolute right-0 top-full z-20 mt-1 max-h-52 w-48 overflow-y-auto rounded-lg border border-sand-200 bg-white py-1 shadow-lg"
+          class="absolute right-0 top-full z-20 mt-1 max-h-52 w-48 overflow-y-auto rounded-lg border border-sand-200 bg-[var(--ui-panel)] py-1 shadow-lg"
         >
           <li v-for="d in list" :key="d">
             <button

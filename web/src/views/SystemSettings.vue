@@ -11,7 +11,9 @@ import {
   buildAccent,
   buildSurface,
   themeFromSettings,
+  uiStyleFromSettings,
   type ThemeSpec,
+  type UiStyle,
 } from '../lib/theme';
 
 const s = ref<SettingsMap>({});
@@ -75,12 +77,12 @@ async function runAiTest() {
 const isAdmin = computed(() => store.me?.role === 'admin');
 
 /* ── 主题：改取色器即时预览，保存后才落库 ───────────────── */
-const theme = ref<ThemeSpec>({ primary: '#b4462f', accent: '#c97b3c', surface: '#faf6f1', radius: 14 });
+const theme = ref<ThemeSpec>({ primary: '#14b8a6', accent: '#5eead4', surface: '#0b1114', radius: 6 });
 const presets = THEME_PRESETS;
 
 watch(
   theme,
-  (t) => applyTheme(t),
+  (t) => applyTheme(t, uiStyleFromSettings(s.value)),
   { deep: true },
 );
 
@@ -106,6 +108,15 @@ const surfaceScale = computed(() => buildSurface(theme.value.surface));
 function onHexInput(which: 'primary' | 'accent' | 'surface', v: string) {
   const t = v.trim();
   if (/^#[0-9a-fA-F]{6}$/.test(t)) theme.value[which] = t.toLowerCase();
+}
+
+/** 界面风格一键切换：同时换预设主题、写 ui_style、立即保存 */
+const currentStyle = computed<UiStyle>(() => uiStyleFromSettings(s.value));
+async function switchStyle(style: UiStyle) {
+  const spec = presets.find((p) => p.key === (style === 'tech' ? 'tech' : 'graphite'))?.spec;
+  if (spec) theme.value = { ...spec };
+  s.value.ui_style = style;
+  await save();
 }
 
 /** 从已保存的设置同步一次（进入页面 / 保存成功后） */
@@ -228,12 +239,46 @@ onMounted(load);
     <div v-else class="space-y-4">
       <!-- ── 主题 ─────────────────────────────────── -->
       <Section title="主题" desc="改动即时预览，点「保存全部」后写入">
+        <!-- 界面风格：一键切，不用去猜该选哪个预设 -->
+        <div class="mb-5 grid gap-2 md:grid-cols-2">
+          <button
+            class="group rounded-card border p-3 text-left transition"
+            :class="currentStyle === 'tech' ? 'border-henna-500 bg-henna-500/10' : 'border-sand-200 hover:bg-sand-100'"
+            :disabled="saving"
+            @click="switchStyle('tech')"
+          >
+            <div class="flex items-center gap-2">
+              <span class="status-dot"></span>
+              <span class="text-sm font-semibold text-ink-900">科技夜航</span>
+              <span v-if="currentStyle === 'tech'" class="chip-ok">当前</span>
+            </div>
+            <p class="mt-1 text-[11px] leading-relaxed text-ink-500">
+              深色底 + 细网格 + 发光边 + 顶部 HUD 状态条，等宽仪表盘风。推荐。
+            </p>
+          </button>
+          <button
+            class="rounded-card border p-3 text-left transition"
+            :class="currentStyle === 'light' ? 'border-henna-500 bg-henna-500/10' : 'border-sand-200 hover:bg-sand-100'"
+            :disabled="saving"
+            @click="switchStyle('light')"
+          >
+            <div class="flex items-center gap-2">
+              <span class="text-sm font-semibold text-ink-900">清爽浅色</span>
+              <span v-if="currentStyle === 'light'" class="chip-ok">当前</span>
+            </div>
+            <p class="mt-1 text-[11px] leading-relaxed text-ink-500">
+              白卡片 + 浅灰底，无 HUD 状态条。适合白天或投屏展示。
+            </p>
+          </button>
+        </div>
+
+        <p class="eyebrow mb-2">配色预设</p>
         <div class="mb-4 flex flex-wrap gap-2">
           <button
             v-for="p in presets"
             :key="p.key"
             class="rounded-lg border px-3 py-1.5 text-xs font-medium transition"
-            :class="activePreset === p.key ? 'border-henna-500 bg-henna-50 text-henna-600' : 'border-sand-200 text-ink-500 hover:bg-sand-100'"
+            :class="activePreset === p.key ? 'border-henna-500 bg-henna-500/10 text-henna-600' : 'border-sand-200 text-ink-500 hover:bg-sand-100'"
             @click="usePreset(p)"
           >
             {{ p.name }}
@@ -657,7 +702,7 @@ onMounted(load);
           </div>
 
           <!-- REST 兜底（仅未绑定 AI 时显示） -->
-          <div v-if="aiStatus && !aiStatus.binding" class="mt-3 rounded-card border border-clay-300 bg-clay-500/5 p-3">
+          <div v-if="aiStatus && !aiStatus.binding" class="mt-3 rounded-card border border-clay-300 bg-clay-500/100/5 p-3">
             <p class="mb-2 text-xs font-semibold text-ink-700">REST API 兜底（可选）</p>
             <div class="grid gap-2 md:grid-cols-2">
               <input v-model="s.ai_account_id" class="input" placeholder="Cloudflare Account ID" />
