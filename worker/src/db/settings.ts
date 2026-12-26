@@ -20,6 +20,8 @@ export const SECRET_KEYS = [
   'ai_api_token',
   'inbound_resend_api_key',
   'inbound_brevo_api_key',
+  'code_model',
+  'delivery_webhook_secret',
 ] as const;
 
 /** 公开字段：未登录也能读（登录页要用） */
@@ -126,6 +128,15 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   spam_skip_push: 'true',
   spam_hide_inbox: 'true',
   spam_max_chars: '1200',
+  // ── 验证码识别（对标 Cloud Mail 的招牌功能）
+  // 正则先行（零成本、零延迟），没命中才考虑 Workers AI 兜底
+  code_enabled: 'true',
+  code_ai_fallback: 'true',
+  code_model: '@cf/meta/llama-3.1-8b-instruct',
+  // ── 发信状态回执（Resend 发送状态 webhook）
+  delivery_webhook_enabled: 'true',
+  // 空 = 复用 inbound_secret / JWT_SECRET
+  delivery_webhook_secret: '',
   // ── 收信通道（域名未托管到 Cloudflare 时）
   // 空 = 用 JWT_SECRET 当 webhook 密钥（开箱即用，不用额外配置）
   inbound_secret: '',

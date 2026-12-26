@@ -113,6 +113,26 @@ const sourceLabel: Record<string, string> = {
 
 const body = computed(() => (detail.value ? pickBody(detail.value) : { kind: 'empty' as const, content: '' }));
 
+/** 有服务商事件 ID 且 0 B → 正文只是还没拉回来，不是发件方没给 */
+const canRefetch = computed(
+  () => !!detail.value?.external_id && (detail.value?.size ?? 0) === 0 && detail.value?.direction === 'in',
+);
+const refetching = ref(false);
+async function refetch() {
+  if (!detail.value) return;
+  refetching.value = true;
+  try {
+    const r = await api.post<{ size: number; note: string }>(`/inbound/refetch/${detail.value.id}`, {});
+    toast(`正文已补回（${r.size} B）`, 'ok');
+    detail.value = await api.get<MailDetail>(`/message/${detail.value.id}`);
+    await load();
+  } catch (e) {
+    toast((e as Error).message, 'err');
+  } finally {
+    refetching.value = false;
+  }
+}
+
 const emptyText = computed(() => {
   if (starOnly.value) return '还没有星标邮件';
   if (box.value === 'draft') return '没有任何草稿';
@@ -264,10 +284,27 @@ onMounted(load);
           ></div>
           <pre v-else-if="body.kind === 'text'" class="whitespace-pre-wrap rounded-card border border-sand-200 bg-[var(--ui-panel)] p-5 font-sans text-sm">{{ body.content }}</pre>
           <div v-else class="card p-6 text-center text-xs leading-relaxed text-ink-500">
-            这封邮件没有可显示的正文（发件方只给了空壳 HTML 或空正文）。<br />
-            主题、发件人和附件仍然完整；可在
-            <RouterLink to="/manage?tab=inbound" class="text-henna-600 underline">入站日志</RouterLink>
-            里查到它的投递记录。
+            <template v-if="canRefetch">
+              <p class="font-medium text-ink-700">正文还没拉回来</p>
+              <p class="mt-1">
+                Resend 的 <code>email.received</code> 只给元数据，正文要另调 API。
+                当时没配 API Key 或回拉失败，就存成了 0 B 的空壳信。
+              </p>
+              <button class="btn-primary mt-3" :disabled="refetching" @click="refetch">
+                {{ refetching ? '拉取中…' : '重新拉取正文' }}
+              </button>
+              <p class="mt-2">
+                若提示未配置 Key，到
+                <RouterLink to="/manage?tab=inbound" class="text-henna-600 underline">收信通道</RouterLink>
+                填写后，也可点「立即拉取」一次补全全部。
+              </p>
+            </template>
+            <template v-else>
+              这封邮件没有可显示的正文（发件方只给了空壳 HTML 或空正文）。<br />
+              主题、发件人和附件仍然完整；可在
+              <RouterLink to="/manage?tab=inbound" class="text-henna-600 underline">入站日志</RouterLink>
+              里查到它的投递记录。
+            </template>
           </div>
 
           <div v-if="detail.attachments?.length" class="mt-4 card p-4">

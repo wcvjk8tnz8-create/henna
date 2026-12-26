@@ -226,7 +226,7 @@ export interface AiBinding {
   run(model: string, input: Record<string, unknown>): Promise<unknown>;
 }
 
-function aiConfig(s: SettingsMap, env: Env): { model: string; account: string; token: string; maxChars: number; threshold: number } {
+export function aiConfig(s: SettingsMap, env: Env): { model: string; account: string; token: string; maxChars: number; threshold: number } {
   return {
     model: s.spam_model || s.ai_model || DEFAULT_SPAM_MODEL,
     account: s.ai_account_id || env.CF_ACCOUNT_ID || '',
@@ -237,7 +237,7 @@ function aiConfig(s: SettingsMap, env: Env): { model: string; account: string; t
 }
 
 /** 走原生 binding，5 秒超时 */
-async function runBinding(env: Env, model: string, input: Record<string, unknown>): Promise<unknown> {
+export async function runBinding(env: Env, model: string, input: Record<string, unknown>): Promise<unknown> {
   const ai = (env as Env & { AI?: AiBinding }).AI;
   if (!ai || typeof ai.run !== 'function') throw new Error('AI binding 未配置');
   return await Promise.race([
@@ -247,7 +247,7 @@ async function runBinding(env: Env, model: string, input: Record<string, unknown
 }
 
 /** 走 Cloudflare REST（没绑定时的兜底） */
-async function runRest(
+export async function runRest(
   account: string,
   token: string,
   model: string,

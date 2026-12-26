@@ -133,6 +133,20 @@ CREATE TABLE IF NOT EXISTS inbound_log (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_inbound_time ON inbound_log(created_at DESC);
+
+/** 发信状态回执事件（Resend webhook → /api/webhooks） */
+CREATE TABLE IF NOT EXISTS delivery_event (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  event_type          TEXT NOT NULL DEFAULT '',
+  email_id            TEXT NOT NULL DEFAULT '',
+  message_id          TEXT NOT NULL DEFAULT '',
+  subject             TEXT NOT NULL DEFAULT '',
+  to_addr             TEXT NOT NULL DEFAULT '',
+  matched_message_id  INTEGER,
+  reason              TEXT NOT NULL DEFAULT '',
+  created_at          INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_delivery_email ON delivery_event(email_id);
 `;
 
 /** 拆分执行：D1 的 prepare().all() 不接受多语句，必须手工切分 */
@@ -154,6 +168,13 @@ const COLUMN_MIGRATIONS = [
   'ALTER TABLE mail_message ADD COLUMN spam_score REAL NOT NULL DEFAULT 0',
   "ALTER TABLE mail_message ADD COLUMN spam_reason TEXT NOT NULL DEFAULT ''",
   "ALTER TABLE mail_message ADD COLUMN spam_source TEXT NOT NULL DEFAULT ''",
+  // 对标 Cloud Mail：验证码识别、抄送密送、投递状态回执
+  "ALTER TABLE mail_message ADD COLUMN code TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE mail_message ADD COLUMN code_source TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE mail_message ADD COLUMN cc_addr TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE mail_message ADD COLUMN bcc_addr TEXT NOT NULL DEFAULT ''",
+  "ALTER TABLE mail_message ADD COLUMN delivery_status TEXT NOT NULL DEFAULT ''",
+  'ALTER TABLE mail_message ADD COLUMN delivery_event_id TEXT',
 ];
 
 export async function ensureSchema(db: D1Database): Promise<void> {
@@ -171,6 +192,7 @@ export async function ensureSchema(db: D1Database): Promise<void> {
   for (const stmt of [
     'CREATE INDEX IF NOT EXISTS idx_msg_external ON mail_message(external_id)',
     'CREATE INDEX IF NOT EXISTS idx_inbound_time ON inbound_log(created_at DESC)',
+    'CREATE INDEX IF NOT EXISTS idx_msg_delivery ON mail_message(delivery_event_id)',
   ]) {
     try {
       await db.prepare(stmt).run();

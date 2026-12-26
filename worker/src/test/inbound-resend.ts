@@ -16,6 +16,7 @@ import { Hono } from 'hono';
 import inbound from '../routes/inbound';
 import { bindErrorHandler } from '../lib/http';
 import type { Env } from '../env';
+import { signJwt } from '../lib/jwt';
 
 let pass = 0;
 let fail = 0;
@@ -33,11 +34,12 @@ interface Msg {
   text: string | null;
   html: string | null;
 }
-interface Log { source: string; status: string; reason: string; to_addr: string }
+interface Log { source: string; status: string; reason: string; to_addr: string; event_id: string; created_at: number }
 
 const REGISTERED = 'box@r0.us.ci';
 
 function build(opts: { settings?: Record<string, string>; providerKey?: string } = {}) {
+  opts.settings = opts.settings ?? {};
   const state = { messages: [] as Msg[], logs: [] as Log[], atts: [] as { name: string }[] };
   const db = {
     prepare(sql: string) {
@@ -49,6 +51,9 @@ function build(opts: { settings?: Record<string, string>; providerKey?: string }
             const k = args[1];
             const hit = state.messages.find((m) => m.message_id === k || m.external_id === k);
             return (hit ? { id: hit.id } : null) as T | null;
+          }
+          if (sql.includes('FROM user WHERE id = ? AND status = ?')) {
+            return { id: 1, email: 'admin@r0.us.ci', role: 'admin', quota: 50, used: 0 } as T;
           }
           if (sql.includes('FROM mail_address WHERE address')) {
             const a = String(args[0] ?? '').toLowerCase();
@@ -66,6 +71,29 @@ function build(opts: { settings?: Record<string, string>; providerKey?: string }
               html: args[10] as string | null,
             });
             return { id } as T;
+          }
+          if (sql.includes('SELECT text_body, html_body FROM mail_message WHERE id = ?')) {
+            const m = state.messages.find((x) => x.id === Number(args[0]));
+            return (m ? { text_body: m.text, html_body: m.html } : null) as T | null;
+          }
+          if (sql.includes("FROM inbound_log WHERE status = 'duplicate'")) {
+            const since = Number(args[1] ?? 0);
+            const ev = String(args[0] ?? '');
+            const hit = state.logs.find(
+              (l) => l.status === 'duplicate' && l.event_id === ev && l.created_at > since,
+            );
+            return (hit ? { id: 1 } : null) as T | null;
+          }
+          if (sql.includes('SELECT * FROM mail_message WHERE id = ?')) {
+            const m = state.messages.find((x) => x.id === Number(args[0]));
+            return (m ? {
+              ...m,
+              user_id: 1,
+              direction: 'in',
+              from_addr: 'sender@example.com',
+              text_body: m.text,
+              html_body: m.html,
+            } : null) as T | null;
           }
           if (sql.includes('SELECT COUNT(*) AS n FROM inbound_log')) return { n: 0 } as T;
           return null;
@@ -91,7 +119,13 @@ function build(opts: { settings?: Record<string, string>; providerKey?: string }
               status: String(args[7] ?? ''),
               reason: String(args[8] ?? ''),
               to_addr: String(args[3] ?? ''),
+              event_id: String(args[1] ?? ''),
+              created_at: Number(args[9] ?? Date.now()),
             });
+          }
+          if (sql.includes('UPDATE mail_message SET text_body')) {
+            const m = state.messages.find((x) => x.id === Number(args[3]));
+            if (m) { m.text = args[0] as string | null; m.html = args[1] as string | null; }
           }
           if (sql.includes('INSERT INTO mail_attachment')) {
             state.atts.push({ name: String(args[1] ?? '') });
@@ -111,7 +145,7 @@ function build(opts: { settings?: Record<string, string>; providerKey?: string }
   const app = new Hono<{ Bindings: Env }>();
   bindErrorHandler(app);
   app.route('/api/inbound', inbound);
-  return { app, env, state };
+  return { app, env, state, opts };
 }
 
 /** 官方文档 email.received 的原始结构 */
@@ -267,6 +301,65 @@ console.log('\n转发与主动拉取（/pull）兜底：');
   f.restore();
   check('/pull 伪造的列表对象也能入库', j.results?.[0]?.status === 'ok', j.results);
   check('正文来自回拉结果', b.state.messages[0]?.text === 'forwarded body');
+}
+
+console.log('\n0 B 空壳信补正文 + 重复日志节流（用户截图里的 bug）：');
+{
+  // 第一次：无 Key，只存元数据 → 0 B 空壳信
+  // 第二次：Key 配好、webhook 重放 → 应当补回正文，而不是永远 duplicate
+  const b = build();
+  const f1 = withFetch('http-error');
+  const a = await run(b, event());
+  f1.restore();
+  check('首次入库 ok', a.j.results?.[0]?.status === 'ok');
+  check('正文是空的（0 B）', !b.state.messages[0]?.text && !b.state.messages[0]?.html);
+
+  // 模拟「后来在设置页补了 API Key」：同一个 app / 同一份数据库状态
+  b.opts.settings!.inbound_resend_api_key = 're_test';
+  const b2 = b;
+  const f2 = withFetch('ok');
+  const c = await run(b2, event());
+  f2.restore();
+  check('重放时不再判 duplicate，而是 updated', c.j.results?.[0]?.status === 'updated', c.j.results);
+  check('正文真的写回去了', b2.state.messages[0]?.text === 'Hello from Resend');
+  check('没有重复入库', b2.state.messages.length === 1);
+  check('补正文写 ok 日志', b2.state.logs.some((l) => l.reason.includes('补回正文')));
+}
+{
+  // 已有正文的重复投递：1 小时内只留一条 duplicate 日志
+  const b = build({ providerKey: 're_test' });
+  const f = withFetch('ok');
+  await run(b, event());
+  await run(b, event());
+  await run(b, event());
+  await run(b, event());
+  f.restore();
+  const dups = b.state.logs.filter((l) => l.status === 'duplicate');
+  check('4 次重复投递只留 1 条 duplicate 日志', dups.length === 1, `${dups.length} 条`);
+  check('日志总量没有被刷爆', b.state.logs.length <= 3);
+}
+{
+  // /refetch/:id 单封补正文
+  const b = build({ providerKey: 're_test' });
+  const f0 = withFetch('http-error');
+  await run(b, event());
+  f0.restore();
+  const f = withFetch('ok');
+  const token = await signJwt({ sub: 1, email: 'admin@r0.us.ci', role: 'admin' }, 'test-secret');
+  const r = await b.app.request(
+    new Request('https://mail.test/api/inbound/refetch/1', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+      body: '{}',
+    }),
+    {}, b.env,
+  );
+  f.restore();
+  const j = (await r.json()) as { data?: { size?: number }; error?: string };
+  check('refetch 返回 200', r.status === 200, j);
+  check('正文已补回', b.state.messages[0]?.text === 'Hello from Resend');
+  check('没有重复入库', b.state.messages.length === 1);
+  check('返回结果带 size', (j.data?.size ?? 0) > 0);
 }
 
 console.log('\n事件类型过滤：');

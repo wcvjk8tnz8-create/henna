@@ -364,6 +364,83 @@ inbound.post('/pull', authRequired as never, adminOnly as never, async (c) => {
 });
 
 /**
+ * 单封补正文：把「0 B 空壳信」重新从 Resend 拉回来。
+ *
+ * 复用 parseInbound('resend') 的回拉逻辑（正文 + 附件），但**不走
+ * ingestInbound** —— 这封信已经入库了，不需要再跑归属匹配 / AI 侦测 /
+ * 规则分发，否则会重复推送。只 UPDATE 正文、附件与 size。
+ *
+ * 权限：管理员可补任意信，普通用户只能补自己的。
+ */
+inbound.post('/refetch/:id', authRequired as never, async (c) => {
+  const user = c.get('user') as { id: number; role: string };
+  const id = Number(c.req.param('id'));
+  const row = await qOne<{
+    id: number; user_id: number; external_id: string | null; message_id: string | null;
+    from_addr: string; to_addr: string; subject: string; direction: string;
+  }>(c.env.DB, 'SELECT * FROM mail_message WHERE id = ?', id);
+  if (!row) throw new HttpError('邮件不存在', 404);
+  if (user.role !== 'admin' && row.user_id !== user.id) throw new HttpError('无权操作', 403);
+  if (row.direction !== 'in') throw new HttpError('只有收到的邮件才需要回拉正文');
+  const ext = row.external_id || '';
+  if (!ext) throw new HttpError('这封邮件没有服务商事件 ID，无法回拉正文');
+
+  const st = await getAllSettings(c.env.DB);
+  const key = st.inbound_resend_api_key || (await resendKeyFromProvider(c.env));
+  if (!key) {
+    throw new HttpError('未配置 Resend API Key：在「收信通道」填写，或先添加一个 Resend 发信服务商');
+  }
+
+  const fake = new Request('https://local/api/inbound/resend', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      type: 'email.received',
+      data: {
+        email_id: ext,
+        from: row.from_addr,
+        to: row.to_addr.split(','),
+        subject: row.subject,
+        message_id: row.message_id ?? undefined,
+      },
+    }),
+  });
+  const mails = await parseInbound('resend', fake, {
+    env: c.env,
+    settings: st,
+    resendApiKey: key,
+  });
+  const m = mails[0];
+  const text = m?.text ?? '';
+  const html = m?.html ?? '';
+  if (!text.trim() && !html.trim()) {
+    throw new HttpError(
+      m?.warning ? `回拉失败：${m.warning}` : 'Resend 没有返回正文，可能这封信本身就没有内容',
+    );
+  }
+
+  await exec(
+    c.env.DB,
+    'UPDATE mail_message SET text_body = ?, html_body = ?, size = ? WHERE id = ?',
+    text || null,
+    html || null,
+    text.length + html.length,
+    id,
+  );
+  await logWebhook(c.env, 'resend', 'ok', `手动补回正文（${text.length + html.length} B）`, {
+    eventId: ext,
+    to: row.to_addr,
+    subject: row.subject,
+  });
+  return c.json(ok({
+    id,
+    size: text.length + html.length,
+    warning: m?.warning ?? '',
+    note: '正文已补回，刷新邮件详情即可看到',
+  }));
+});
+
+/**
  * 一键创建 Brevo inbound webhook。
  *
  * Brevo 的 inbound parsing 不能只在后台填个 URL 就完事 —— 要调

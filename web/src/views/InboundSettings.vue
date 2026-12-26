@@ -112,7 +112,10 @@ async function pull() {
     const r = await api.post<{ fetched: number; results: { status: string }[] }>('/inbound/pull', { limit: 20 });
     const added = r.results.filter((x) => x.status === 'ok').length;
     const dup = r.results.filter((x) => x.status === 'duplicate').length;
-    pullResult.value = `拉取 ${r.fetched} 封 · 新入库 ${added} · 重复 ${dup}`;
+    const fixed = r.results.filter((x) => x.status === 'updated').length;
+    pullResult.value =
+      `拉取 ${r.fetched} 封 · 新入库 ${added} · 补回正文 ${fixed} · 重复 ${dup}`;
+    if (fixed > 0) toast(`补回了 ${fixed} 封 0 B 空壳信的正文`, 'ok');
     await load();
   } catch (e) {
     pullResult.value = `✗ ${(e as Error).message}`;

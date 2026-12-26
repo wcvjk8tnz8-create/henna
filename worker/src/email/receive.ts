@@ -57,7 +57,7 @@ type DispatchMail = {
 export async function ingestInbound(
   env: Env,
   mail: InboundMail,
-): Promise<{ status: 'ok' | 'dropped' | 'duplicate'; messageId?: number; reason?: string }> {
+): Promise<{ status: 'ok' | 'dropped' | 'duplicate' | 'updated'; messageId?: number; reason?: string }> {
   const recipients = toRecipients(mail.to);
   if (!recipients.length) return { status: 'dropped', reason: '无收件人' };
   // 归属匹配可以比展示用的 to 更宽（cc / bcc / received_for），
@@ -78,8 +78,49 @@ export async function ingestInbound(
       k,
     ).catch(() => null);
     if (dup) {
-      // 重复也要留痕：之前直接 return，排查「这封信怎么没出现」时日志里一片空白
-      await logInbound(env, mail, null, 'duplicate', `重复投递 ${k}`, dup.id);
+      /* ── 重复投递但正文是空的 → 补回去 ──────────────────────
+       * Resend webhook 只给元数据。第一次入库时若 API Key 没配、或
+       * Receiving API 超时，就会存成 0 B 的空壳信，界面显示「没有可显示的正文」。
+       * 之后 Key 配好、webhook 重放、或点「立即拉取」时，旧逻辑直接 return
+       * duplicate，正文永远补不回来 —— 这是用户截图里一堆 0 B 的根因。
+       * 现在命中重复信会检查正文，有内容就 UPDATE 回去。 */
+      const existing = await qOne<{ text_body: string | null; html_body: string | null }>(
+        env.DB,
+        'SELECT text_body, html_body FROM mail_message WHERE id = ?',
+        dup.id,
+      ).catch(() => null);
+      // 查不到这行（老库 / 查询异常）时按「已有正文」处理：
+      // 宁可不补，也绝不拿新内容覆盖一封本来有正文的信。
+      const hadBody =
+        !existing || !!((existing.text_body ?? '').trim() || (existing.html_body ?? '').trim());
+      const hasBody = !!((mail.text ?? '').trim() || (mail.html ?? '').trim());
+      if (!hadBody && hasBody) {
+        const size = mail.size ?? (mail.text?.length ?? 0) + (mail.html?.length ?? 0);
+        await exec(
+          env.DB,
+          'UPDATE mail_message SET text_body = ?, html_body = ?, size = ? WHERE id = ?',
+          mail.text || null,
+          mail.html || null,
+          size,
+          dup.id,
+        );
+        await logInbound(env, mail, null, 'ok', `补回正文（${size} B）`, dup.id);
+        return { status: 'updated', messageId: dup.id, reason: '补回正文' };
+      }
+
+      /* ── 日志节流 ────────────────────────────────────────────
+       * 「立即拉取」每次 20 封、cron 每天 20 封、Resend 还会重放事件，
+       * 全写日志会把最近 30 条刷满重复行，真正有用的投递记录被挤掉
+       * （用户截图里就是满屏「重复」）。同一事件 1 小时内只留一条。 */
+      const recent = await qOne<{ id: number }>(
+        env.DB,
+        "SELECT id FROM inbound_log WHERE status = 'duplicate' AND event_id = ? AND created_at > ? LIMIT 1",
+        mail.eventId ?? mail.messageId ?? '',
+        Date.now() - 3600000,
+      ).catch(() => null);
+      if (!recent) {
+        await logInbound(env, mail, null, 'duplicate', `重复投递 ${k}`, dup.id);
+      }
       return { status: 'duplicate', messageId: dup.id, reason: `重复投递 ${k}` };
     }
   }

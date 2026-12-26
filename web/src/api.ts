@@ -126,6 +126,8 @@ export interface MailItem {
 export interface MailDetail extends MailItem {
   text_body: string | null;
   html_body: string | null;
+  /** 服务商事件 ID（Resend email_id），用于「重新拉取正文」 */
+  external_id?: string | null;
   attachments: { id: number; name: string; mime: string; size: number }[];
 }
 export interface Address {
