@@ -27,8 +27,16 @@ import {
 export interface ParseContext {
   env: Env;
   settings: SettingsMap;
-  /** 从已配置的 Resend 服务商自动取到的 API Key */
+  /** 从已配置的 Resend 服务商自动取到的 API Key（单个，兼容旧调用） */
   resendApiKey?: string;
+  /**
+   * 多个 Resend 账号时的候选 Key 列表。
+   * 两个域名分属不同 Resend 账号时，email_id 只在自己账号里有效，
+   * 必须逐个试才能拉到正文（否则用错账号的 Key → 404 → 0 B 空壳信）。
+   */
+  resendApiKeys?: string[];
+  /** 主动拉取时已知这条列表来自哪个账号，跳过试错 */
+  preferredResendKey?: string;
   /** 从已配置的 Brevo 服务商自动取到的 API Key（下载附件要用） */
   brevoApiKey?: string;
 }
@@ -173,6 +181,41 @@ function recipientHintsFromHeaders(headers: unknown): string[] {
   return toRecipients(out);
 }
 
+/** 汇总所有可用的 Resend API Key（去重，不泄露到日志/返回值） */
+export function resendKeyCandidates(ctx: ParseContext): string[] {
+  const raw = [
+    ...(ctx.settings.inbound_resend_api_key ?? '').split(/[\s,;]+/),
+    ...(ctx.resendApiKeys ?? []),
+    ctx.resendApiKey ?? '',
+    ...(ctx.preferredResendKey ? [ctx.preferredResendKey] : []),
+    ...(ctx.settings.inbound_resend_domain_keys ?? '')
+      .split(/[\s,;]+/)
+      .map((p) => p.split('=')[1] ?? '')
+      .filter(Boolean),
+  ];
+  return [...new Set(raw.map((k) => k.trim()).filter((k) => k.length > 6))];
+}
+
+/**
+ * 排序：域名精确映射 > 主动拉取时已知的来源账号 > 其余候选。
+ * 映射格式（设置页）：`r0.us.ci=re_aaa, v-1.top=re_bbb`
+ */
+export function orderResendKeys(keys: string[], ctx: ParseContext, mail: InboundMail): string[] {
+  const mapped = new Map<string, string>();
+  for (const pair of (ctx.settings.inbound_resend_domain_keys ?? '').split(/[\s,;]+/)) {
+    const [d, k] = pair.split('=');
+    if (d && k) mapped.set(d.trim().toLowerCase(), k.trim());
+  }
+  const domains = [...(mail.matchCandidates ?? []), ...toRecipients(mail.to)]
+    .map((a) => a.split('@')[1]?.toLowerCase() ?? '')
+    .filter(Boolean);
+  const preferred = domains.map((d) => mapped.get(d)).find((k): k is string => !!k && keys.includes(k));
+  const head = [preferred, ctx.preferredResendKey].filter(
+    (k): k is string => !!k && keys.includes(k),
+  );
+  return [...new Set([...head, ...keys])];
+}
+
 /* ── Resend ──────────────────────────────────────────────────
  * webhook 只有元数据，正文和附件要分别调 API 拉。
  *
@@ -211,20 +254,32 @@ async function parseResend(req: Request, ctx: ParseContext): Promise<InboundMail
   };
   const warnings: string[] = [];
 
-  const key = ctx.settings.inbound_resend_api_key || ctx.resendApiKey || '';
-  if (!key) {
+  /* ── 多账号 Key 选择 ────────────────────────────────────────
+   * 用户有两个域名、分别属于两个 Resend 账号、加了两个 API Key 时，
+   * 旧逻辑只取 ORDER BY id LIMIT 1 的第一个 Key。第二个账号的
+   * email_id 拿第一个 Key 去查必然 404 → 正文拉不到 → 存成 0 B 空壳信。
+   * 现在按「域名映射 → 已知来源 → 其余候选」排序，逐个试到成功为止。 */
+  const keys = resendKeyCandidates(ctx);
+  if (!keys.length) {
     warnings.push('未配置 Resend API Key，只保存元数据；到「收信通道」填写后可用「立即拉取」补回正文');
     base.warning = warnings.join(' · ');
     return [base];
   }
-
-  try {
-    const r = await fetch(`https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`, {
-      headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(6000),
-    });
-    if (r.ok) {
+  const ordered = orderResendKeys(keys, ctx, base);
+  let usedKey = '';
+  const failures: string[] = [];
+  for (const key of ordered) {
+    try {
+      const r = await fetch(`https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}`, {
+        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!r.ok) {
+        failures.push(`HTTP ${r.status}`);
+        continue;
+      }
       const e = (await r.json()) as Record<string, unknown>;
+      usedKey = key;
       base.from = extractEmail(str(e.from)) || base.from;
       base.fromName = extractName(str(e.from)) || base.fromName;
       // 回拉结果为准，但也保留 webhook 的候选（两边可能互补）
@@ -245,17 +300,17 @@ async function parseResend(req: Request, ctx: ParseContext): Promise<InboundMail
       const hints = recipientHintsFromHeaders(e.headers);
       if (hints.length) base.matchCandidates = recipientCandidates(base.matchCandidates, hints);
       if (!base.text && !base.html) warnings.push('回拉成功但 Resend 未返回正文');
-    } else {
-      warnings.push(`正文回拉 HTTP ${r.status}`);
+      break;
+    } catch (e) {
+      failures.push(String(e).slice(0, 50));
     }
-  } catch (e) {
-    warnings.push(`正文回拉失败：${String(e).slice(0, 80)}`);
   }
+  if (!usedKey) warnings.push(`正文回拉失败（试过 ${ordered.length} 个 Key：${failures.join(' / ')}）`);
 
-  // 附件：list → download_url（1 小时有效）
-  try {
+  // 附件：list → download_url（1 小时有效）。必须用拉到正文的那个账号的 Key。
+  if (usedKey) try {
     const r = await fetch(`https://api.resend.com/emails/receiving/${encodeURIComponent(emailId)}/attachments`, {
-      headers: { Authorization: `Bearer ${key}` },
+      headers: { Authorization: `Bearer ${usedKey}` },
       signal: AbortSignal.timeout(6000),
     });
     if (r.ok) {

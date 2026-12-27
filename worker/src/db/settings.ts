@@ -22,6 +22,7 @@ export const SECRET_KEYS = [
   'inbound_brevo_api_key',
   'code_model',
   'delivery_webhook_secret',
+  'inbound_resend_domain_keys',
 ] as const;
 
 /** 公开字段：未登录也能读（登录页要用） */
@@ -140,8 +141,10 @@ export const DEFAULT_SETTINGS: Record<string, string> = {
   // ── 收信通道（域名未托管到 Cloudflare 时）
   // 空 = 用 JWT_SECRET 当 webhook 密钥（开箱即用，不用额外配置）
   inbound_secret: '',
-  // 空 = 自动从已配置的 Resend 发信服务商取 API Key
+  // 可填多个（逗号分隔）：两个域名分属两个 Resend 账号时，回拉会逐个试
   inbound_resend_api_key: '',
+  // 可选精确映射：`domain=key, domain2=key2`，命中域名时优先用对应账号
+  inbound_resend_domain_keys: '',
   // 空 = 自动从已配置的 Brevo 发信服务商取 API Key（下载附件用）
   inbound_brevo_api_key: '',
   // Brevo Inbound Parsing 的接收子域（如 reply.yourdomain.com）

@@ -258,11 +258,19 @@ export interface InboundConfig {
   usingJwtFallback: boolean;
   resendKeyConfigured: boolean;
   resendKeySource: string;
+  /** 检测到的 Resend 账号（API Key）数量 */
+  resendKeyCount: number;
   brevoKeyConfigured: boolean;
   brevoKeySource: string;
   brevoDomain: string;
   pollEnabled: boolean;
   cloudflareRouting: boolean;
+  /** 托管域名清单（来自 MAIL_DOMAINS） */
+  domains: string[];
+  /** 每个域名下已登记的收件地址数 */
+  domainStats: { domain: string; addresses: number }[];
+  /** 最近 1 小时 duplicate 日志数 */
+  duplicateRecent: number;
   sources: InboundSourceConfig[];
 }
 export interface InboundLogItem {

@@ -109,12 +109,13 @@ async function pull() {
   pulling.value = true;
   pullResult.value = '';
   try {
-    const r = await api.post<{ fetched: number; results: { status: string }[] }>('/inbound/pull', { limit: 20 });
+    const r = await api.post<{ fetched: number; accounts?: number; results: { status: string }[] }>('/inbound/pull', { limit: 20 });
     const added = r.results.filter((x) => x.status === 'ok').length;
     const dup = r.results.filter((x) => x.status === 'duplicate').length;
     const fixed = r.results.filter((x) => x.status === 'updated').length;
+    const acc = r.accounts && r.accounts > 1 ? ` · ${r.accounts} 个账号` : '';
     pullResult.value =
-      `拉取 ${r.fetched} 封 · 新入库 ${added} · 补回正文 ${fixed} · 重复 ${dup}`;
+      `拉取 ${r.fetched} 封 · 新入库 ${added} · 补回正文 ${fixed} · 重复 ${dup}${acc}`;
     if (fixed > 0) toast(`补回了 ${fixed} 封 0 B 空壳信的正文`, 'ok');
     await load();
   } catch (e) {
@@ -196,6 +197,47 @@ onMounted(load);
         </p>
       </div>
 
+      <!-- 域名 → 接口对照：回答「两个域名分别填哪个接口」 -->
+      <div class="card p-5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-sm font-semibold text-ink-900">域名与接口对照</h2>
+          <span class="chip-plain">共 {{ cfg.domains.length }} 个托管域名</span>
+        </div>
+        <p class="mt-1 text-xs leading-relaxed text-ink-500">
+          <strong class="text-ink-700">所有域名共用同一个 webhook URL，不用按域名分开建接口。</strong>
+          域名由 MX 记录决定交给谁收，系统拿到信后靠 <code>to / received_for / cc</code> 去
+          「邮箱 → 邮箱地址」里认领收件人。URL 里不含域名。
+        </p>
+        <div class="mt-3 space-y-1.5">
+          <div
+            v-for="d in cfg.domainStats"
+            :key="d.domain"
+            class="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sand-200 bg-[var(--ui-panel)] px-3 py-2 text-xs"
+          >
+            <span class="font-mono text-ink-700">{{ d.domain }}</span>
+            <span :class="d.addresses ? 'text-henna-600' : 'text-ink-500'">
+              {{ d.addresses ? `已登记 ${d.addresses} 个收件地址` : '还没登记收件地址' }}
+            </span>
+          </div>
+          <p v-if="!cfg.domainStats.length" class="text-xs text-ink-500">MAIL_DOMAINS 为空，先在部署变量里填域名。</p>
+        </div>
+        <div class="mt-3 grid gap-2 text-xs leading-relaxed text-ink-600 sm:grid-cols-2">
+          <div class="rounded-lg bg-sand-50 p-3">
+            <div class="font-semibold text-ink-700">域名托管在 Cloudflare</div>
+            用 Email Routing 的 Catch-all 指向 Worker，<strong>不用填任何 webhook</strong>。
+          </div>
+          <div class="rounded-lg bg-sand-50 p-3">
+            <div class="font-semibold text-ink-700">域名不在 Cloudflare</div>
+            在 Resend 开启 Receiving + MX，然后在 Webhooks 里<strong>只建一个</strong> endpoint 填下方 Resend 的 URL。
+          </div>
+        </div>
+        <p v-if="cfg.duplicateRecent > 5" class="mt-3 rounded-lg bg-amber-500/10 p-3 text-xs leading-relaxed text-ink-700">
+          ⚠ 最近 1 小时有 {{ cfg.duplicateRecent }} 条重复投递。若你没在手动「立即拉取」，
+          多半是 Resend 里建了<strong>多个 endpoint 指向同一个 URL</strong>：每封信会被投递两次，
+          虽然被幂等去重挡住、不会重复入库，但会浪费请求并刷日志。去 Webhooks 删到只剩一个。
+        </p>
+      </div>
+
       <!-- 各家 webhook -->
       <div class="card overflow-hidden">
         <div class="border-b border-sand-200 px-5 py-3">
@@ -238,9 +280,21 @@ onMounted(load);
           Resend 的 <code>email.received</code> 事件只给元数据，正文和附件要另调 API。
           留空会自动复用已配置的 Resend 发信服务商 API Key。
         </p>
+        <div
+          v-if="cfg.resendKeyCount > 1"
+          class="mt-3 rounded-lg border border-henna-500/30 bg-henna-500/5 p-3 text-xs leading-relaxed text-ink-600"
+        >
+          <strong class="text-henna-600">检测到 {{ cfg.resendKeyCount }} 个 Resend 账号。</strong>
+          两个域名分属不同账号时，<code>email_id</code> 只在自己账号里有效，
+          所以回拉正文会逐个试 Key，直到成功为止（附件也用同一个 Key）。<br />
+          <span class="mt-1 inline-block">
+            两个账号的 Webhooks 都填<strong>同一个</strong> <code>/api/inbound/resend</code> 地址即可，不用分开。
+            想少一次试错，可在下面填「域名=Key」映射。
+          </span>
+        </div>
         <div class="mt-3 flex flex-wrap items-end gap-2">
           <div class="min-w-0 flex-1">
-            <label class="label">Resend API Key（可选）</label>
+            <label class="label">Resend API Key（可选，多个用逗号隔开）</label>
             <input v-model="s.inbound_resend_api_key" class="input" placeholder="留空 = 从发信服务商自动取" />
           </div>
           <label class="mb-2 flex items-center gap-2 text-xs text-ink-600">
@@ -249,9 +303,22 @@ onMounted(load);
           </label>
           <button class="btn-primary" @click="saveInbound">保存</button>
         </div>
+        <div class="mt-3">
+          <label class="label">域名 → 账号映射（可选，多账号时推荐）</label>
+          <input
+            v-model="s.inbound_resend_domain_keys"
+            class="input font-mono text-xs"
+            :placeholder="`${cfg.domains?.[0] || 'r0.us.ci'}=re_账号A, ${cfg.domains?.[1] || 'v-1.top'}=re_账号B`"
+          />
+          <p class="mt-1 text-xs text-ink-500">
+            格式 <code>域名=API Key</code>，多个用逗号隔开。命中域名时直接用对应账号回拉，省掉逐个试。
+            留空也没问题，系统会自动试所有已配置的 Key。
+          </p>
+          <button class="btn-ghost mt-2 !py-1.5 text-xs" @click="saveInbound">保存映射</button>
+        </div>
         <div class="mt-3 flex flex-wrap items-center gap-2">
           <span class="chip" :class="cfg.resendKeyConfigured ? 'chip-ok' : 'chip-warn'">
-            {{ cfg.resendKeyConfigured ? `已配置（${cfg.resendKeySource}）` : '未配置：只存元数据' }}
+            {{ cfg.resendKeyConfigured ? `已配置 ${cfg.resendKeyCount || 1} 个（${cfg.resendKeySource}）` : '未配置：只存元数据' }}
           </span>
           <button class="btn-ghost !py-1.5 text-xs" :disabled="pulling" @click="pull">
             {{ pulling ? '拉取中…' : '立即拉取最近 20 封' }}

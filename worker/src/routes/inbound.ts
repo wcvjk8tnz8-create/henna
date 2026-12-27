@@ -17,6 +17,7 @@ import { randomToken } from '../lib/crypto';
 import { parseInbound } from '../email/parse';
 import { ingestInbound } from '../email/receive';
 import { INBOUND_SOURCES, type InboundSource } from '../email/types';
+import { parseDomains } from '../lib/util';
 
 type Ctx = { Bindings: Env; Variables: AppEnv['Variables'] };
 const inbound = new Hono<Ctx>();
@@ -70,21 +71,43 @@ function expectedKey(env: Env, settings: Record<string, string>): string {
   return settings.inbound_secret || env.JWT_SECRET;
 }
 
-/** 从已配置的 Resend 服务商里自动取 API Key —— 配过发信就能收信，不用再填一遍 */
-async function resendKeyFromProvider(env: Env): Promise<string> {
+/**
+ * 从所有已启用的 Resend 服务商里取 API Key。
+ * 不能只取 LIMIT 1 —— 两个域名分属两个 Resend 账号时，
+ * 第二个账号的 email_id 用第一个账号的 Key 查必然 404，正文拉不到。
+ */
+export async function resendKeysFromProviders(env: Env): Promise<string[]> {
   try {
     const rows = await qAll<{ config: string }>(
       env.DB,
-      "SELECT config FROM mail_provider WHERE kind = 'resend' AND enabled = 1 ORDER BY id LIMIT 1",
+      "SELECT config FROM mail_provider WHERE kind = 'resend' AND enabled = 1 ORDER BY id",
     );
+    const out: string[] = [];
     for (const r of rows) {
-      const cfg = JSON.parse(r.config || '{}') as { apiKey?: string };
-      if (cfg.apiKey) return cfg.apiKey;
+      try {
+        const cfg = JSON.parse(r.config || '{}') as { apiKey?: string };
+        if (cfg.apiKey) out.push(cfg.apiKey);
+      } catch { /* 单条配置坏了不影响其它 */ }
     }
+    return [...new Set(out)];
   } catch {
     /* 表还没建好 */
+    return [];
   }
-  return '';
+}
+
+/** 兼容旧调用：第一个 Key */
+async function resendKeyFromProvider(env: Env): Promise<string> {
+  return (await resendKeysFromProviders(env))[0] ?? '';
+}
+
+/** 设置页手填的（可多个）+ 所有 Resend 服务商的 Key，去重 */
+export async function collectResendKeys(env: Env, s: Record<string, string>): Promise<string[]> {
+  const manual = (s.inbound_resend_api_key ?? '')
+    .split(/[\s,;]+/)
+    .map((k) => k.trim())
+    .filter((k) => k.length > 6);
+  return [...new Set([...manual, ...(await resendKeysFromProviders(env))])];
 }
 
 /** 从已配置的 Brevo 服务商自动取 API Key —— 配过发信就能下附件 */
@@ -165,7 +188,7 @@ async function webhookHandler(c: Context<Ctx>) {
   const mails = await parseInbound(source, c.req.raw, {
     env: c.env,
     settings,
-    resendApiKey: await resendKeyFromProvider(c.env),
+    resendApiKeys: await resendKeysFromProviders(c.env),
     brevoApiKey: await brevoKeyFromProvider(c.env),
   });
 
@@ -206,16 +229,36 @@ inbound.get('/config', authRequired as never, adminOnly as never, async (c) => {
   const s = await getAllSettings(c.env.DB);
   const origin = new URL(c.req.url).origin;
   const secret = expectedKey(c.env, s);
-  const autoKey = await resendKeyFromProvider(c.env);
+  const autoKeys = await resendKeysFromProviders(c.env);
+  const autoKey = autoKeys[0] ?? '';
   const brevoAuto = await brevoKeyFromProvider(c.env);
+
+  /* ── 域名 → 接口对照 ─────────────────────────────────────────
+   * 用户常问「两个域名分别填哪个接口」。答案是：不分域名，全部共用
+   * 下面这一个 URL。域名由 MX 决定交给谁收，系统再靠收件地址认领。
+   * 这里把每个托管域名下已登记的地址数列出来，方便核对哪一个走哪条路。 */
+  const domains = parseDomains(c.env);
+  const addressRows = await qAll<{ domain: string }>(
+    c.env.DB,
+    'SELECT domain FROM mail_address WHERE enabled = 1',
+  ).catch(() => [] as { domain: string }[]);
+  const domainStats = domains.map((d) => ({
+    domain: d,
+    addresses: addressRows.filter((a) => (a.domain || '').toLowerCase() === d.toLowerCase()).length,
+  }));
+  const dupRecent = await qOne<{ n: number }>(
+    c.env.DB,
+    "SELECT COUNT(*) AS n FROM inbound_log WHERE status = 'duplicate' AND created_at > ?",
+    Date.now() - 3600000,
+  ).catch(() => null);
 
   const sources = [
     {
       key: 'resend',
       label: 'Resend',
-      mx: '在 Resend → Receiving 添加域名并按提示设置 MX；若是别的邮箱转发过来的，原收件地址要登记到「邮箱 → 邮箱地址」',
-      where: 'Webhooks 新增 endpoint，订阅 email.received 事件',
-      note: 'webhook 只给元数据，系统会自动回拉正文与附件（需 Resend API Key）。转发场景会额外读 received_for / cc 来认领收件人；把原收件地址登记到「邮箱地址」即可',
+      mx: '每个要收信的域名在 Resend → Domains 开启 Receiving 并加 MX（MX 优先级必须是最小数字）。若域名已有其它 MX，建议用子域；或用现有邮箱转发过来，此时原收件地址要登记到「邮箱 → 邮箱地址」',
+      where: 'Webhooks 只建 1 个 endpoint，订阅 email.received —— 所有收件域名共用这一个 URL',
+      note: 'webhook 只给元数据（主题里带验证码就是元数据），正文与附件要另调 API，系统会自动回拉（需 Resend API Key）。域名不写在 URL 里：系统靠 to / received_for / cc 匹配「邮箱地址」来认领收件人。建多个 endpoint 指向同一 URL 只会让每封信被投递两次，被幂等去重挡下并浪费请求',
       url: `${origin}/api/inbound/resend?key=${encodeURIComponent(secret)}`,
     },
     {
@@ -267,12 +310,18 @@ inbound.get('/config', authRequired as never, adminOnly as never, async (c) => {
       customSecret: s.inbound_secret || '',
       usingJwtFallback: !s.inbound_secret,
       resendKeyConfigured: !!(s.inbound_resend_api_key || autoKey),
+      resendKeyCount: (await collectResendKeys(c.env, s)).length,
       resendKeySource: s.inbound_resend_api_key ? '收信通道设置' : autoKey ? '发信服务商（自动）' : '未配置',
       brevoKeyConfigured: !!(s.inbound_brevo_api_key || brevoAuto),
       brevoKeySource: s.inbound_brevo_api_key ? '收信通道设置' : brevoAuto ? '发信服务商（自动）' : '未配置',
       brevoDomain: s.inbound_brevo_domain || '',
       pollEnabled: isTrue(s.inbound_poll_enabled),
       cloudflareRouting: true,
+      /** 托管域名清单与各域名下已登记的收件地址数 */
+      domains,
+      domainStats,
+      /** 最近 1 小时重复投递数：异常偏高多半是 Resend 建了多个 endpoint */
+      duplicateRecent: dupRecent?.n ?? 0,
       sources,
     }),
   );
@@ -332,35 +381,53 @@ inbound.post('/test', authRequired as never, adminOnly as never, async (c) => {
  */
 inbound.post('/pull', authRequired as never, adminOnly as never, async (c) => {
   const s = await getAllSettings(c.env.DB);
-  const key = s.inbound_resend_api_key || (await resendKeyFromProvider(c.env));
-  if (!key) throw new HttpError('未配置 Resend API Key：在收信通道填写，或先添加一个 Resend 发信服务商');
+  const keys = await collectResendKeys(c.env, s);
+  if (!keys.length) throw new HttpError('未配置 Resend API Key：在收信通道填写，或先添加一个 Resend 发信服务商');
 
   const body = (await c.req.json().catch(() => ({}))) as { limit?: number };
   const limit = Math.min(50, Math.max(1, Number(body.limit ?? 20)));
-  const r = await fetch(`https://api.resend.com/emails/receiving?limit=${limit}`, {
-    headers: { Authorization: `Bearer ${key}` },
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!r.ok) throw new HttpError(`Resend 返回 HTTP ${r.status}：${(await r.text()).slice(0, 160)}`);
-  const j = (await r.json()) as { data?: Record<string, unknown>[]; has_more?: boolean };
-
   const out: { id: string; status: string; reason?: string }[] = [];
-  for (const e of j.data ?? []) {
-    const id = String(e.id ?? '');
-    if (!id) continue;
-    // 伪造一封和 webhook 等价的事件，复用同一个解析器（含正文/附件回拉）
-    const fake = new Request('https://local/api/inbound/resend', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ type: 'email.received', data: e }),
-    });
-    const mails = await parseInbound('resend', fake, { env: c.env, settings: s, resendApiKey: key });
-    for (const m of mails) {
-      const res = await ingestInbound(c.env, m);
-      out.push({ id, status: res.status, reason: res.reason });
+  let fetched = 0;
+  let hasMore = false;
+  const errors: string[] = [];
+
+  /* 两个域名分属两个 Resend 账号时，各自拉各自的列表。
+   * email_id 只在自己账号里有效，用错账号的 Key 会 404。 */
+  for (const key of keys) {
+    let j: { data?: Record<string, unknown>[]; has_more?: boolean };
+    try {
+      const r = await fetch(`https://api.resend.com/emails/receiving?limit=${limit}`, {
+        headers: { Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!r.ok) { errors.push(`账号 HTTP ${r.status}`); continue; }
+      j = (await r.json()) as typeof j;
+    } catch (e) {
+      errors.push(String(e).slice(0, 60));
+      continue;
+    }
+    fetched += j.data?.length ?? 0;
+    hasMore = hasMore || !!j.has_more;
+    for (const e of j.data ?? []) {
+      const id = String(e.id ?? '');
+      if (!id) continue;
+      // 伪造一封和 webhook 等价的事件，复用同一个解析器（含正文/附件回拉）
+      const fake = new Request('https://local/api/inbound/resend', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'email.received', data: e }),
+      });
+      const mails = await parseInbound('resend', fake, {
+        env: c.env, settings: s, resendApiKeys: keys, preferredResendKey: key,
+      });
+      for (const m of mails) {
+        const res = await ingestInbound(c.env, m);
+        out.push({ id, status: res.status, reason: res.reason });
+      }
     }
   }
-  return c.json(ok({ fetched: j.data?.length ?? 0, hasMore: !!j.has_more, results: out }));
+  if (!out.length && errors.length) throw new HttpError(`Resend 拉取失败：${errors.join(' / ')}`);
+  return c.json(ok({ fetched, accounts: keys.length, hasMore, results: out, errors }));
 });
 
 /**
@@ -386,8 +453,8 @@ inbound.post('/refetch/:id', authRequired as never, async (c) => {
   if (!ext) throw new HttpError('这封邮件没有服务商事件 ID，无法回拉正文');
 
   const st = await getAllSettings(c.env.DB);
-  const key = st.inbound_resend_api_key || (await resendKeyFromProvider(c.env));
-  if (!key) {
+  const keys = await collectResendKeys(c.env, st);
+  if (!keys.length) {
     throw new HttpError('未配置 Resend API Key：在「收信通道」填写，或先添加一个 Resend 发信服务商');
   }
 
@@ -408,7 +475,7 @@ inbound.post('/refetch/:id', authRequired as never, async (c) => {
   const mails = await parseInbound('resend', fake, {
     env: c.env,
     settings: st,
-    resendApiKey: key,
+    resendApiKeys: keys,
   });
   const m = mails[0];
   const text = m?.text ?? '';
@@ -526,32 +593,38 @@ inbound.post('/brevo/setup', authRequired as never, adminOnly as never, async (c
 export async function pollInbound(env: Env): Promise<{ fetched: number; skipped?: string }> {
   const s = await getAllSettings(env.DB);
   if (!isTrue(s.inbound_poll_enabled)) return { fetched: 0, skipped: '未开启' };
-  const key = s.inbound_resend_api_key || (await resendKeyFromProvider(env));
-  if (!key) return { fetched: 0, skipped: '未配置 Resend API Key' };
-  try {
-    const r = await fetch('https://api.resend.com/emails/receiving?limit=20', {
-      headers: { Authorization: `Bearer ${key}` },
-      signal: AbortSignal.timeout(8000),
-    });
-    if (!r.ok) return { fetched: 0, skipped: `HTTP ${r.status}` };
-    const j = (await r.json()) as { data?: Record<string, unknown>[] };
-    let n = 0;
-    for (const e of j.data ?? []) {
-      const fake = new Request('https://local/api/inbound/resend', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ type: 'email.received', data: e }),
+  const keys = await collectResendKeys(env, s);
+  if (!keys.length) return { fetched: 0, skipped: '未配置 Resend API Key' };
+  let n = 0;
+  const skipped: string[] = [];
+  /* 每个账号各拉各的列表：email_id 只在自己账号里有效 */
+  for (const key of keys) {
+    try {
+      const r = await fetch('https://api.resend.com/emails/receiving?limit=20', {
+        headers: { Authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(8000),
       });
-      const mails = await parseInbound('resend', fake, { env, settings: s, resendApiKey: key });
-      for (const m of mails) {
-        const res = await ingestInbound(env, m);
-        if (res.status === 'ok') n++;
+      if (!r.ok) { skipped.push(`账号 HTTP ${r.status}`); continue; }
+      const j = (await r.json()) as { data?: Record<string, unknown>[] };
+      for (const e of j.data ?? []) {
+        const fake = new Request('https://local/api/inbound/receiving', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'email.received', data: e }),
+        });
+        const mails = await parseInbound('resend', fake, {
+          env, settings: s, resendApiKeys: keys, preferredResendKey: key,
+        });
+        for (const m of mails) {
+          const res = await ingestInbound(env, m);
+          if (res.status === 'ok' || res.status === 'updated') n++;
+        }
       }
+    } catch (e) {
+      skipped.push(String(e).slice(0, 60));
     }
-    return { fetched: n };
-  } catch (e) {
-    return { fetched: 0, skipped: String(e) };
   }
+  return { fetched: n, ...(skipped.length ? { skipped: skipped.join(' / ') } : {}) };
 }
 
 /* ── 公开 webhook（放最后，避免抢走上面的具名路由） ─────────── */

@@ -63,7 +63,7 @@
 | Worker TypeScript 类型检查（`tsc --noEmit`） | 通过，0 error |
 | Worker 打包（esbuild bundle） | 通过，235 KB |
 | 前端生产构建（Vite + Tailwind v4） | 通过，CSS 28 KB / JS 97 KB |
-| 全套测试（含 Resend webhook 48 项、收信通道 65+30 项、邮件列表 20 项） | 293 passed, 0 failed |
+| 全套测试（含 Resend webhook 61 项、收信通道 65+30 项、邮件列表 20 项） | 306 passed, 0 failed |
 | 界面预览截图 | 10 张（含移动端），UI 区 0 个蓝紫像素 |
 
 冒烟测试覆盖：口令哈希与校验、JWT 签发/验签/过期拒绝、服务商优先级调度、故障自动转移、指定通道（pinned）、全部失败与无通道的兜底报错。
@@ -596,6 +596,32 @@ node /tmp/ir.mjs        # 36 passed, 0 failed
 ---
 
 ## 十、常见问题（来自真实反馈）
+
+### 两个域名分属两个 Resend 账号，加了两个 API Key
+
+**不用担心「哪个域名填哪个接口」——webhook 端点只有一个，两个账号都填同一个 URL：**
+
+```
+https://你的域名/api/inbound/resend?key=<收信通道页面显示的密钥>
+```
+
+在**每个** Resend 账号的 Webhooks 里各建一条 endpoint，都指向上面这个地址，
+只订阅 `email.received`。`MAIL_DOMAINS` 里两个域名照常填，不用做域名到 URL 的分配。
+
+关键在**正文回拉**：`email_id` 只在它所属的那个账号里有效。旧版取 Key 用的是
+`ORDER BY id LIMIT 1`，永远只用第一个账号的 Key，第二个账号的信一律 404 →
+存成 0 B 空壳信。现在会收集所有已启用的 Resend 服务商 Key（设置页手填的也支持
+逗号分隔多个），**逐个试到成功为止**，附件也用同一个 Key 拉。
+
+想省掉试错，可在**站点管理 → 收信通道 → 域名 → 账号映射**填：
+
+```
+r0.us.ci=re_账号A, v-1.top=re_账号B
+```
+
+命中收件域名时直接用对应账号。留空也没问题，自动试全部。
+「立即拉取」和定时拉取会**按账号分别拉各自的列表**，不会漏掉第二个账号的信。
+设置页会显示「检测到 N 个 Resend 账号」。
 
 ### 邮件收到了却是 0 B，打开显示「没有可显示的正文」
 

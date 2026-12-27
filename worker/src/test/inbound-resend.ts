@@ -38,7 +38,7 @@ interface Log { source: string; status: string; reason: string; to_addr: string;
 
 const REGISTERED = 'box@r0.us.ci';
 
-function build(opts: { settings?: Record<string, string>; providerKey?: string } = {}) {
+function build(opts: { settings?: Record<string, string>; providerKey?: string; providerKeys?: string[] } = {}) {
   opts.settings = opts.settings ?? {};
   const state = { messages: [] as Msg[], logs: [] as Log[], atts: [] as { name: string }[] };
   const db = {
@@ -106,7 +106,8 @@ function build(opts: { settings?: Record<string, string>; providerKey?: string }
           }
           if (sql.includes('FROM mail_provider')) {
             return {
-              results: (opts.providerKey ? [{ config: JSON.stringify({ apiKey: opts.providerKey }) }] : []) as T[],
+              results: (opts.providerKeys ?? (opts.providerKey ? [opts.providerKey] : []))
+                .map((k) => ({ config: JSON.stringify({ apiKey: k }) })) as T[],
             };
           }
           if (sql.includes('FROM mail_rule') || sql.includes('FROM inbound_log')) return { results: [] as T[] };
@@ -226,6 +227,40 @@ function withFetch(mode: 'ok' | 'http-error' | 'throw' | 'empty' | 'forward-hint
   }) as typeof fetch;
   const restore = () => { globalThis.fetch = original; };
   return { restore };
+}
+
+/**
+ * 模拟两个不同 Resend 账号：email_id 只在 goodKey 那个账号里存在，
+ * 别的 Key 一律 404。记录每次请求用的 Key，用来验证「先试哪个」。
+ */
+function withFetchMulti(goodKey: string, withAttachment = false) {
+  const original = globalThis.fetch;
+  const seen: string[] = [];
+  globalThis.fetch = (async (u: unknown, init?: RequestInit) => {
+    const url = String(u);
+    const auth = String((init?.headers as Record<string, string> | undefined)?.Authorization ?? '');
+    const key = auth.replace(/^Bearer\s+/, '');
+    if (url.includes('/emails/receiving/')) seen.push(key);
+    if (url.includes('/attachments')) {
+      if (key !== goodKey || !withAttachment) return new Response(JSON.stringify({ data: [] }), { status: 200 });
+      return new Response(JSON.stringify({
+        data: [{ filename: 'ticket.png', content_type: 'image/png', download_url: 'https://dl.test/ticket.png' }],
+      }), { status: 200 });
+    }
+    if (url.includes('https://dl.test/')) return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
+    if (url.includes('/emails/receiving/')) {
+      if (key !== goodKey) return new Response('not found', { status: 404 });
+      return new Response(JSON.stringify({
+        object: 'email', id: '56761188-7520-42d8-8898-ff6fc54ce618',
+        from: 'onboarding@resend.dev', to: ['delivered@resend.dev'],
+        subject: 'Sending this example',
+        html: '<p>Hello from Resend</p>', text: 'Hello from Resend',
+        headers: { 'Message-ID': '<111-222-333@email.example.com>' },
+      }), { status: 200 });
+    }
+    return new Response('{}', { status: 200 });
+  }) as typeof fetch;
+  return { seen, restore: () => { globalThis.fetch = original; } };
 }
 
 async function run(b: ReturnType<typeof build>, body: unknown, key = 'test-secret') {
@@ -360,6 +395,74 @@ console.log('\n0 B 空壳信补正文 + 重复日志节流（用户截图里的 
   check('正文已补回', b.state.messages[0]?.text === 'Hello from Resend');
   check('没有重复入库', b.state.messages.length === 1);
   check('返回结果带 size', (j.data?.size ?? 0) > 0);
+}
+
+console.log('\n两个域名 / 两个 Resend 账号（用户截图里一堆 0 B 的根因）：');
+{
+  // 旧逻辑 resendKeyFromProvider 用 ORDER BY id LIMIT 1，永远拿 ACCOUNT_A，
+  // 而事件来自 ACCOUNT_B → 404 → 存成 0 B 空壳信
+  const b = build({ providerKeys: ['re_ACCOUNT_A', 're_ACCOUNT_B'] });
+  const f = withFetchMulti('re_ACCOUNT_B');
+  const a = await run(b, event());
+  f.restore();
+  check('第二个账号的事件也拉到了正文', b.state.messages[0]?.text === 'Hello from Resend');
+  check('没有存成 0 B 空壳信', (b.state.messages[0]?.text?.length ?? 0) > 0);
+  check('入库成功', a.j.results?.[0]?.status === 'ok');
+  check('确实试过两个账号', f.seen.length >= 2, f.seen);
+  check('最后一次用的是对的账号', f.seen[f.seen.length - 1] === 're_ACCOUNT_B');
+}
+{
+  // 域名映射命中 → 第一次请求就用对账号，不用试错
+  const b = build({
+    providerKeys: ['re_ACCOUNT_A', 're_ACCOUNT_B'],
+    settings: { inbound_resend_domain_keys: 'r0.us.ci=re_ACCOUNT_A, v-1.top=re_ACCOUNT_B' },
+  });
+  // 事件收件人是 v-1.top 域名下的地址
+  const ev = event();
+  ev.data.received_for = ['box@v-1.top'];
+  ev.data.to = ['delivered@resend.dev'];
+  const f = withFetchMulti('re_ACCOUNT_B');
+  await run(b, ev);
+  f.restore();
+  check('映射命中：第一次就用 re_ACCOUNT_B', f.seen[0] === 're_ACCOUNT_B', f.seen);
+  check('映射命中：完全没有试错其它账号', !f.seen.includes('re_ACCOUNT_A'), f.seen);
+}
+{
+  // 附件必须用拉到正文的那个账号的 Key
+  const b = build({ providerKeys: ['re_ACCOUNT_A', 're_ACCOUNT_B'] });
+  const f = withFetchMulti('re_ACCOUNT_B', true);
+  await run(b, event());
+  f.restore();
+  check('附件下载成功', b.state.atts.some((a) => a.name === 'ticket.png'));
+  check('附件 Key 与正文一致', f.seen.filter((k) => k === 're_ACCOUNT_B').length >= 1);
+}
+{
+  // 所有账号都失败：warn 要写清试过几个，且正文不被占位文案污染
+  const b = build({ providerKeys: ['re_ACCOUNT_A', 're_ACCOUNT_B'] });
+  const f = withFetchMulti('re_NOBODY');
+  await run(b, event());
+  f.restore();
+  check('全部失败也不写占位正文', !b.state.messages[0]?.text && !b.state.messages[0]?.html);
+  check('日志写明试过 2 个 Key', b.state.logs.some((l) => l.reason.includes('2 个 Key')), b.state.logs);
+}
+{
+  // 设置页手填多个 Key（逗号分隔）也能进候选
+  const b = build({ settings: { inbound_resend_api_key: 're_MANUAL_A, re_MANUAL_B' } });
+  const f = withFetchMulti('re_MANUAL_B');
+  await run(b, event());
+  f.restore();
+  check('手填多个 Key 也逐个试', b.state.messages[0]?.text === 'Hello from Resend');
+}
+{
+  // config 返回账号数给设置页展示
+  const b = build({ providerKeys: ['re_ACCOUNT_A', 're_ACCOUNT_B'] });
+  const token = await signJwt({ sub: 1, email: 'admin@r0.us.ci', role: 'admin' }, 'test-secret');
+  const r = await b.app.request(
+    new Request('https://mail.test/api/inbound/config', { headers: { Authorization: `Bearer ${token}` } }),
+    {}, b.env,
+  );
+  const j = (await r.json()) as { data?: { resendKeyCount?: number } };
+  check('config 报告 2 个 Resend 账号', j.data?.resendKeyCount === 2, j.data?.resendKeyCount);
 }
 
 console.log('\n事件类型过滤：');
